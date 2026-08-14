@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% set choices = [("HOMREF", "HomRef", "1"), ("HET", "Het", "2"),
+                  ("HOMALT", "HomAlt", "3"), ("UNK", "Unknown", "4")] %}
+{% set pct = (plan_done / plan_total * 100) if plan_total else 0 %}
+
+{% block body %}
+<nav class="navbar navbar-expand bg-white border-bottom sticky-top">
+  <div class="container-fluid px-4">
+    <span class="navbar-brand mb-0">SV Validation</span>
+
+    <span class="position-badge ms-4">
+      <span class="now">{{ variant_num + 1 }}</span>
+      <span class="sep">/</span> {{ plan_total }}
+    </span>
+
+    <div class="d-flex align-items-center gap-3 ms-auto">
+      <span class="text-body-secondary small">
+        <span class="fw-semibold text-body">{{ plan_done }}</span> / {{ plan_total }} annotated
+      </span>
+      <a class="btn btn-sm btn-outline-secondary"
+         href="{{ url_for('show_progress', user_id=user_id) }}"
+         target="_progress_window">My progress</a>
+      <a class="btn btn-sm btn-success"
+         href="{{ url_for('resume') }}">Next unanswered</a>
+      <a class="btn btn-sm btn-light border" href="{{ url_for('logout') }}">
+        {{ user_id }} <span class="text-body-secondary ms-1">· log out</span>
+      </a>
+    </div>
+  </div>
+</nav>
+
+<div class="progress rounded-0" style="height:4px;">
+  <div class="progress-bar bg-success" style="width: {{ pct }}%"></div>
+</div>
+
+<div class="container-fluid px-4 py-3">
+  <div class="row g-3">
+
+    <!-- variant info -->
+    <div class="col-lg-3">
+      <div class="card shadow-sm">
+        <div class="card-header bg-white d-flex align-items-center gap-2">
+          <span class="fw-semibold">{{ variant_id }}</span>
+          <span class="badge text-bg-secondary">{{ features.svtype }}</span>
+        </div>
+        <div class="card-body py-2">
+          <table class="table table-sm mb-0 info-table">
+            <tbody>
+              <tr><th>Sample</th><td>{{ sample_id }}</td></tr>
+              <tr><th>Contig</th><td>{{ features.contig }}</td></tr>
+              <tr><th>Start</th><td>{{ features.start }}</td></tr>
+              <tr><th>End</th><td>{{ features.end }}</td></tr>
+              <tr><th>SV Length</th><td>{{ features.svlen }}</td></tr>
+              <tr><th>REF</th><td>{{ features.ref }}</td></tr>
+              <tr><th>ALT</th><td>{{ features.alt }}</td></tr>
+              <tr><th>Algorithms</th><td>{{ features.algorithms|join(', ') }}</td></tr>
+              <tr><th>AC / AN</th><td>{{ features.ac }} / {{ features.an }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {% if features.svtype == 'BND' %}
+        <div class="alert alert-warning mt-3 mb-0 py-2 small" role="alert">
+          <strong>Inter-chromosomal breakend</strong><br>
+          The other end is on <code>{{ features.chr2 }}</code>. The plots below show
+          only the <code>{{ features.contig }}</code> side — the mate breakend is not visible.
+        </div>
+      {% endif %}
+
+      {% if prev_choice %}
+        <div class="alert alert-success mt-3 mb-0 py-2 small" role="alert">
+          Already annotated as <strong>{{ prev_choice }}</strong><br>
+          <span class="text-body-secondary">{{ prev_time }}</span>
+        </div>
+      {% endif %}
+    </div>
+
+    <!-- plots -->
+    <div class="col-lg-9">
+      <div class="card shadow-sm mb-3">
+        <div class="card-header bg-white fw-semibold">Samplot</div>
+        <div class="card-body text-center">
+          <img class="samplot-img" alt="samplot"
+               src="{{ url_for('serve_samplot', composite_id=composite_id) }}">
+        </div>
+      </div>
+      <div class="card shadow-sm">
+        <div class="card-header bg-white fw-semibold">Detailed HTML Report</div>
+        <div class="card-body p-0">
+          {% if composite_id %}
+            <iframe class="igv-frame" src="{{ url_for('serve_report', composite_id=composite_id) }}"></iframe>
+          {% else %}
+            <p class="text-body-secondary p-3 mb-0">No report available for this variant.</p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- annotation bar -->
+<div class="choice-bar py-2">
+  <div class="container-fluid px-4 d-flex align-items-center gap-2">
+    <form method="POST" action="{{ url_for('submit') }}" class="d-flex gap-2 mb-0" id="choice-form">
+      <input type="hidden" name="variant_num" value="{{ variant_num }}">
+      <input type="hidden" name="variant_id" value="{{ variant_id }}">
+      <input type="hidden" name="sample_id" value="{{ sample_id }}">
+      {% for value, label, key in choices %}
+        <button class="btn {{ 'btn-success' if prev_choice == value else 'btn-outline-secondary' }}"
+                name="choice" value="{{ value }}" type="submit">
+          {{ label }} <span class="kbd ms-1">{{ key }}</span>
+        </button>
+      {% endfor %}
+    </form>
+
+    <div class="ms-auto d-flex align-items-center gap-2">
+      <span class="text-body-secondary small me-2">
+        {{ variant_num + 1 }} / {{ plan_total }}
+      </span>
+      <a class="btn btn-light border {{ 'disabled' if variant_num == 0 }}"
+         href="{{ url_for('validate', variant_num=variant_num - 1) }}">
+        <span class="kbd">&larr;</span> Prev
+      </a>
+      <a class="btn btn-light border {{ 'disabled' if variant_num == plan_total - 1 }}"
+         href="{{ url_for('validate', variant_num=variant_num + 1) }}">
+        Next <span class="kbd">&rarr;</span>
+      </a>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Keyboard: 1-4 pick a genotype, arrows move between variants.
+  const CHOICES = {"1": "HOMREF", "2": "HET", "3": "HOMALT", "4": "UNK"};
+  const PREV = {{ 'null' if variant_num == 0 else "'%s'" % url_for('validate', variant_num=variant_num - 1) }};
+  const NEXT = {{ 'null' if variant_num == plan_total - 1 else "'%s'" % url_for('validate', variant_num=variant_num + 1) }};
+
+  document.addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = (e.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea") return;
+
+    if (CHOICES[e.key]) {
+      e.preventDefault();
+      const form = document.getElementById("choice-form");
+      const btn = form.querySelector(`button[value="${CHOICES[e.key]}"]`);
+      if (btn) btn.click();
+    } else if (e.key === "ArrowLeft" && PREV) {
+      window.location.href = PREV;
+    } else if (e.key === "ArrowRight" && NEXT) {
+      window.location.href = NEXT;
+    }
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}SV Validation — Sign in{% endblock %}
+
+{% block body %}
+<div class="container" style="max-width: 420px;">
+  <div class="text-center mt-5 mb-4">
+    <h1 class="h3 fw-bold mb-2">SV Validation</h1>
+    <p class="text-body-secondary mb-0">Manual annotation of structural variants</p>
+  </div>
+
+  <div class="card shadow-sm">
+    <div class="card-body p-4">
+      <form method="post">
+        <label for="user_id" class="form-label fw-semibold">User ID</label>
+        <input type="text" class="form-control form-control-lg" id="user_id"
+               name="user_id" placeholder="e.g. fish" autofocus required>
+        <div class="form-text mb-3">
+          Sign in with the same ID to pick up where you left off.
+        </div>
+        <button type="submit" class="btn btn-primary w-100 btn-lg">Enter</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

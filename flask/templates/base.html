@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}SV Validation{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='bootstrap.min.css') }}">
+  <style>
+    body { background: #f6f7f9; }
+    .navbar-brand { font-weight: 700; letter-spacing: -0.01em; }
+    .kbd {
+      display: inline-block; min-width: 1.4em; padding: 0 .35em;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem;
+      line-height: 1.5; text-align: center; color: #495057;
+      background: #fff; border: 1px solid #ced4da; border-bottom-width: 2px; border-radius: 4px;
+    }
+    .info-table th { width: 42%; font-weight: 600; color: #495057; white-space: nowrap; }
+    .info-table td { font-variant-numeric: tabular-nums; word-break: break-all; }
+    .samplot-img { width: 100%; height: auto; }
+    .igv-frame { width: 100%; height: 52vh; border: 0; }
+    .choice-bar {
+      position: sticky; bottom: 0; z-index: 1020;
+      background: rgba(255,255,255,.97); border-top: 1px solid #dee2e6;
+      backdrop-filter: blur(6px);
+    }
+    .choice-bar .btn { min-width: 116px; }
+    /* Current position — the thing annotators glance at most. */
+    .position-badge {
+      display: inline-flex; align-items: baseline; gap: .3rem;
+      padding: .2rem .75rem; border-radius: 999px;
+      background: #e7f1ff; color: #0a58ca; font-weight: 600;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    .position-badge .now { font-size: 1.5rem; line-height: 1; font-weight: 700; }
+    .position-badge .sep { opacity: .55; }
+  </style>
+  {% block head %}{% endblock %}
+</head>
+<body>
+{% block body %}{% endblock %}
+<script src="{{ url_for('static', filename='bootstrap.bundle.min.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>
