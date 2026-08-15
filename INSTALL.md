@@ -73,6 +73,9 @@ python scripts/make_demo_data.py   # synthetic callset + alignments (~30s, 33 MB
 python scripts/build_plan.py       # draw the rows to annotate (~1s)
 python scripts/pregenerate.py      # render every image up front (~6 min)
 python flask/app.py                # http://127.0.0.1:5000
+
+# with the admin section
+SV_ADMIN_TOKEN=choose-something python flask/app.py   # /admin
 ```
 
 Sign in with any name. The plan is shared, so a second name sees the same rows —
@@ -137,6 +140,7 @@ python scripts/build_plan.py
 | `SV_ANNOTATION_DB` | `./annotations.db` | Collected answers |
 | `SV_MAX_THREADS` | `4` | Concurrent renders |
 | `SV_SECRET_KEY` | `dev` | Flask session key — change it if exposed |
+| `SV_ADMIN_TOKEN` | *(unset)* | Enables `/admin`; unset means it 404s |
 
 ---
 

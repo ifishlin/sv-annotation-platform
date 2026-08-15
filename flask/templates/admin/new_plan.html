@@ -1,0 +1,43 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1 class="h5 fw-bold mb-3">New plan</h1>
+{% if error %}<div class="alert alert-danger"><pre class="mb-0 small">{{ error }}</pre></div>{% endif %}
+{% if job and job.status == 'running' %}
+  <div class="alert alert-warning">
+    Rendering {{ job.plan_id }} ({{ job.done }}/{{ job.total or "?" }}). Drawing a
+    plan is fine, but only one render runs at a time.
+  </div>
+{% endif %}
+
+<div class="card shadow-sm" style="max-width: 640px;">
+  <div class="card-body">
+    <form method="post">
+      {% for name, label, value, help in [
+          ("size", "Variants", config.PLAN_SIZE, "How many variants this plan covers"),
+          ("samples", "Samples per variant", config.SAMPLES_PER_VARIANT, ""),
+          ("carriers", "Carriers per variant", config.CARRIERS_PER_VARIANT, "The rest are controls"),
+          ("min_rare", "Minimum per rare type", config.PLAN_MIN_PER_RARE, "INV, DUP and BND"),
+          ("exclude", "Exclude last N plans", config.PLAN_EXCLUDE_PREVIOUS, "0 to allow repeats")] %}
+        <div class="mb-3">
+          <label class="form-label fw-semibold" for="{{ name }}">{{ label }}</label>
+          <input class="form-control" id="{{ name }}" name="{{ name }}" value="{{ value }}">
+          {% if help %}<div class="form-text">{{ help }}</div>{% endif %}
+        </div>
+      {% endfor %}
+      <div class="mb-3">
+        <label class="form-label fw-semibold" for="seed">Seed</label>
+        <input class="form-control" id="seed" name="seed" placeholder="blank for a fresh draw">
+        <div class="form-text">Set one to reproduce a plan exactly.</div>
+      </div>
+      <div class="mb-3">
+        <label class="form-label fw-semibold" for="vds">Source callset</label>
+        <input class="form-control" id="vds" name="vds" value="{{ config.FULL_VDS_PATH }}">
+      </div>
+      <button class="btn btn-primary" type="submit">Draw plan</button>
+      <span class="text-body-secondary small ms-2">
+        Sampling takes seconds; rendering is a separate step.
+      </span>
+    </form>
+  </div>
+</div>
+{% endblock %}

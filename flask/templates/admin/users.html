@@ -1,0 +1,42 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1 class="h5 fw-bold mb-3">Annotators</h1>
+<div class="card shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-sm tight mb-0 align-middle">
+      <thead class="table-light">
+        <tr><th>Id</th><th>Shown as</th><th class="num">Annotations</th><th class="num">Plans</th>
+          <th>Last seen</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+          <tr>
+            <td><a href="{{ url_for('admin.user_detail', user_id=u.user_id) }}">{{ u.user_id }}</a></td>
+            <td class="text-body-secondary">{{ u.display_name }}</td>
+            <td class="num">{{ u.annotations }}</td>
+            <td class="num">{{ u.plans }}</td>
+            <td class="text-body-secondary">{{ u.last_seen or "never" }}</td>
+            <td>
+              {% if u.status == 'active' %}<span class="badge text-bg-success">active</span>
+              {% else %}<span class="badge text-bg-secondary">disabled</span>{% endif %}
+            </td>
+            <td>
+              <form method="post" action="{{ url_for('admin.set_user_status', user_id=u.user_id) }}">
+                <input type="hidden" name="status"
+                       value="{{ 'disabled' if u.status == 'active' else 'active' }}">
+                <button class="btn btn-sm btn-outline-secondary">
+                  {{ 'Disable' if u.status == 'active' else 'Enable' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<p class="text-body-secondary small mt-2 mb-0">
+  Sign-in is open, so anyone who types a name appears here. Ids are
+  case-insensitive. Disabling blocks sign-in and keeps the annotations.
+</p>
+{% endblock %}

@@ -1,5 +1,6 @@
 import os
 import random
+import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 import threading
@@ -65,13 +66,46 @@ def run_samplot(app, sample_id, samplot_path, sv_type, chrom, start, end, flakin
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
 
-def report_paths(vars_report_dir, variant_id, sample_id):
-    """Where the samplot image and igv report for one variant x sample live."""
+def report_paths(vars_report_dir, variant_id, sample_id, side=""):
+    """Where the samplot image and igv report for one variant x sample live.
+
+    `side` names an additional view of the same row — "mate" for the far end of a
+    breakend, which lives in its own files because it is a different locus.
+    """
     composite_id = f"{variant_id}__{sample_id}"
+    suffix = f"_{side}" if side else ""
     return (
-        f"{vars_report_dir}/samplot/{sample_id}/samplot_{composite_id}.png",
-        f"{vars_report_dir}/igv/{sample_id}/report_{composite_id}.html",
+        f"{vars_report_dir}/samplot/{sample_id}/samplot_{composite_id}{suffix}.png",
+        f"{vars_report_dir}/igv/{sample_id}/report_{composite_id}{suffix}.html",
     )
+
+
+# A breakend's ALT names the other side: N[7:110220755[ or [20:54914486[N.
+_BREAKEND = re.compile(r"[\[\]]([^\[\]:]+):(\d+)[\[\]]")
+
+
+def mate_locus(features):
+    """The far side of a breakend, or None for variants confined to one locus."""
+    if str(features.get("svtype", "")) != "BND":
+        return None
+    # Plan rows carry the notation as variant_alt; `alt` there is the genotype's
+    # carrier flag. Dataset features carry it as alt.
+    notation = features.get("variant_alt") or features.get("alt", "")
+    match = _BREAKEND.search(str(notation))
+    if not match:
+        # Plans drawn before variant_alt existed have no notation to read; that
+        # is a stale plan, not a malformed record.
+        logger.debug(f"no mate locus in {notation!r}")
+        return None
+    return match.group(1), int(match.group(2))
+
+
+def expected_outputs(vars_report_dir, variant_id, sample_id, features):
+    """Every file this row needs before it can be served."""
+    paths = list(report_paths(vars_report_dir, variant_id, sample_id))
+    if mate_locus(features):
+        paths += list(report_paths(vars_report_dir, variant_id, sample_id, side="mate"))
+    return paths
 
 
 # One pool for the whole app. Building it per request made MAX_THREADS meaningless:
@@ -111,6 +145,23 @@ def generate_variant(variant_id, sample_id, features, vars_report_dir=None, app=
         run_igv_report(app, report_path, features['contig'], features['start'],
                        features['ref'], features['alt'], sample_id)
 
+    # A breakend joins two loci. Rendering only the side the record is filed
+    # under shows the annotator half the evidence, and for an inter-chromosomal
+    # join the half that is missing is the informative one.
+    mate = mate_locus(features)
+    if mate:
+        mate_contig, mate_position = mate
+        mate_samplot, mate_report = report_paths(vars_report_dir, variant_id,
+                                                 sample_id, side="mate")
+        if not os.path.exists(mate_samplot):
+            logger.info(f"[samplot] generating mate side of {variant_id}__{sample_id}")
+            run_samplot(app, sample_id, mate_samplot, "BND",
+                        mate_contig, mate_position, mate_position + 1)
+        if not os.path.exists(mate_report):
+            logger.info(f"[igv-report] generating mate side of {variant_id}__{sample_id}")
+            run_igv_report(app, mate_report, mate_contig, mate_position,
+                           features['ref'], "<BND>", sample_id)
+
 
 def ensure_variant(variant_id, sample_id, features, vars_report_dir, app):
     """Return a Future for this variant x sample, reusing work already running.
@@ -119,10 +170,10 @@ def ensure_variant(variant_id, sample_id, features, vars_report_dir, app):
     variant x sample is only ever generated once.
     """
     composite_id = f"{variant_id}__{sample_id}"
-    samplot_path, report_path = report_paths(vars_report_dir, variant_id, sample_id)
+    outputs = expected_outputs(vars_report_dir, variant_id, sample_id, features)
 
     with _inflight_lock:
-        if os.path.exists(samplot_path) and os.path.exists(report_path):
+        if all(os.path.exists(path) for path in outputs):
             return None  # nothing to wait for
 
         running = _inflight.get(composite_id)

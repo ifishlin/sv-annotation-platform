@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Admin — {{ page_title or "SV Validation" }}{% endblock %}
+
+{% block head %}
+<style>
+  .admin-nav .nav-link { padding: .35rem .8rem; border-radius: 6px; }
+  .admin-nav .nav-link.active { background: #e7f1ff; color: #0a58ca; font-weight: 600; }
+  .stat { font-size: 1.6rem; font-weight: 700; line-height: 1.1;
+          font-variant-numeric: tabular-nums; }
+  .stat-label { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; }
+  .mini-bar { height: 6px; border-radius: 3px; background: #e9ecef; overflow: hidden; }
+  .mini-bar > div { height: 100%; background: #198754; }
+  table.tight td, table.tight th { padding: .35rem .6rem; font-size: .85rem;
+                                   white-space: nowrap; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+{% endblock %}
+
+{% block body %}
+<nav class="navbar navbar-expand bg-white border-bottom">
+  <div class="container-fluid px-4">
+    <span class="navbar-brand mb-0 fw-bold">SV Validation <span
+      class="badge text-bg-dark align-middle ms-1">admin</span></span>
+    <ul class="nav admin-nav ms-3 gap-1">
+      {% for endpoint, label in [("admin.overview", "Overview"),
+                                 ("admin.plans", "Plans"),
+                                 ("admin.users", "Annotators"),
+                                 ("admin.export", "Export")] %}
+        <li class="nav-item">
+          <a class="nav-link {{ 'active' if request.endpoint == endpoint }}"
+             href="{{ url_for(endpoint) }}">{{ label }}</a>
+        </li>
+      {% endfor %}
+    </ul>
+    <div class="ms-auto d-flex gap-2 align-items-center">
+      {% if job and job.status == 'running' %}
+        <span class="badge text-bg-warning">
+          rendering {{ job.plan_id }}
+          {%- if job.total %} — {{ job.done }}/{{ job.total }}{% endif %}
+        </span>
+      {% endif %}
+      <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('index') }}">Annotation</a>
+      <a class="btn btn-sm btn-light border" href="{{ url_for('admin.logout') }}">Log out</a>
+    </div>
+  </div>
+</nav>
+<div class="container-fluid px-4 py-3">{% block admin %}{% endblock %}</div>
+{% endblock %}

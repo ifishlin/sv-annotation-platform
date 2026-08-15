@@ -76,6 +76,29 @@ re-estimates its insert-size distribution from the reads it can see, so a sliced
 BAM produced a visibly different plot. Not worth changing what an annotator sees
 to save 3%.
 
+## Administration
+
+Set `SV_ADMIN_TOKEN` and `/admin` appears; leave it unset and the whole section
+404s rather than announcing itself.
+
+It exists because the questions an organiser asks are not the ones the annotation
+page answers. How far through is each plan, and who did which part of it. How
+often do two people looking at the same row say the same thing — reported as
+agreement on rows both actually judged, with rows anyone marked UNK set aside and
+counted separately, plus Cohen's kappa, because a task whose answers are mostly
+HOMREF flatters raw agreement. Which rows they disagreed on. Who has been signing
+in, and blocking anyone who should not be.
+
+Plans are managed there too: draw one from a form, watch its images render, and
+serve it — but only once every image exists, since a half-rendered plan puts the
+15-second wait back in front of the annotator. Activating restarts the server in
+place (`execv`, same pid, same socket) because the plan is read at startup.
+Deleting a plan removes only its images, which are 99% of the space; the plan and
+its summary stay, so what was asked remains on the record.
+
+Exports join the answers to the evidence they were judged against, for the whole
+database or one plan or one person.
+
 ## Where answers go
 
 One SQLite database for every plan and annotator:
@@ -97,7 +120,7 @@ now, and two tabs no longer overwrite each other.
 flask/          the application
 scripts/        plan building, pre-rendering, export, demo data
 svdata/         reading callsets from HDF5
-tests/          139 checks across four suites
+tests/          194 checks across five suites
 data/           synthetic callset and alignments
 ```
 
@@ -105,9 +128,10 @@ data/           synthetic callset and alignments
 
 ```bash
 python tests/test_store.py            # 45  schema, upserts, concurrency, migration
-python tests/test_build_plan.py       # 44  sampling, subsetting, scheduling
+python tests/test_build_plan.py       # 45  sampling, subsetting, scheduling
 python tests/test_plan_randomness.py  # 15  ten plans, checked for bias
-python tests/test_app_plan.py         # 35  the app, over HTTP
+python tests/test_app_plan.py         # 41  the app, over HTTP
+python tests/test_admin.py            # 44  access, plans, users, agreement, export
 ```
 
 The randomness suite is the interesting one: it draws ten plans and checks the

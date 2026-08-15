@@ -106,11 +106,16 @@ def main():
 
     # ---------- G. pre-generation ----------
     print("--- G 預產 ---", flush=True)
+    def outputs_for(r):
+        paths = [reports / "samplot" / r.sample_id / f"samplot_{r.composite_id}.png",
+                 reports / "igv" / r.sample_id / f"report_{r.composite_id}.html"]
+        if r.svtype == "BND":  # a breakend needs its far side rendered too
+            paths += [reports / "samplot" / r.sample_id / f"samplot_{r.composite_id}_mate.png",
+                      reports / "igv" / r.sample_id / f"report_{r.composite_id}_mate.html"]
+        return paths
+
     missing = [r for r in plan.itertuples()
-               if not ((reports / "samplot" / r.sample_id /
-                        f"samplot_{r.composite_id}.png").exists()
-                       and (reports / "igv" / r.sample_id /
-                            f"report_{r.composite_id}.html").exists())]
+               if not all(path.exists() for path in outputs_for(r))]
     chk("G1", "計畫的每一列都已預產", not missing, f"{len(missing)} 列缺圖")
     sizes = [(reports / "samplot" / r.sample_id / f"samplot_{r.composite_id}.png").stat().st_size
              for r in plan.itertuples()]
@@ -161,9 +166,45 @@ def main():
     chk("I11", "img/iframe 指向正確組合",
         all(f"/samplot/{batch1.iloc[i]['id']}__{batch1.iloc[i]['SampleName']}" in pages[i]
             for i in sample_pages))
-    chk("I12", "BND 顯示跨染色體警告",
-        all("Inter-chromosomal breakend" in pages[i] for i in sample_pages
+    chk("I12", "BND 顯示斷點警告",
+        all("<strong>Breakend</strong>" in pages[i] for i in sample_pages
             if field(pages[i], "SV Type") == "BND"))
+
+    # ---------- BND: both sides of the join ----------
+    bnd_rows = [i for i in range(len(plan)) if plan.iloc[i].svtype == "BND"]
+    if bnd_rows:
+        index = bnd_rows[0]
+        row = plan.iloc[index]
+        page = s.get(f"{B}/validate/{index}").text
+        # plan.csv's `alt` is the carrier flag; the breakend notation is a
+        # feature of the variant and only appears on the page.
+        alt = field(page, "ALT")
+        mate = re.search(r"[\[\]]([^\[\]:]+):(\d+)[\[\]]", str(alt))
+        cid = f"{row.variant_id}__{row.sample_id}"
+
+        chk("I14", "BND 的 ALT 帶有可解析的另一端", mate is not None, str(alt))
+        chk("I15", "畫面同時列出兩側座標",
+            f"{row.contig}:{row.start}" in page
+            and (not mate or f"{mate.group(1)}:{mate.group(2)}" in page))
+        chk("I16", "兩張 samplot、兩份報告",
+            page.count('class="samplot-img"') == 2
+            and page.count('class="igv-frame"') == 2,
+            f"""samplot {page.count('class="samplot-img"')}, """
+            f"""iframe {page.count('class="igv-frame"')}""")
+        chk("I17", "mate 側的圖與報告都取得到",
+            s.get(f"{B}/samplot/{cid}/mate").status_code == 200
+            and s.get(f"{B}/report/{cid}/mate").status_code == 200)
+        chk("I18", "mate 圖與主側圖不同",
+            s.get(f"{B}/samplot/{cid}").content != s.get(f"{B}/samplot/{cid}/mate").content)
+
+        non_bnd = next(i for i in range(len(plan)) if plan.iloc[i].svtype != "BND")
+        other = s.get(f"{B}/validate/{non_bnd}").text
+        chk("I19", "非 BND 不會多出第二側",
+            other.count('class="samplot-img"') == 1
+            and other.count('class="igv-frame"') == 1)
+    else:
+        for tid in ("I14", "I15", "I16", "I17", "I18", "I19"):
+            chk(tid, "BND 兩側檢查", True, "本計畫無 BND")
     chk("I13", "進度顯示整份計畫", f"/ {len(plan)} annotated" in pages[0])
 
     # ---------- J. annotating ----------

@@ -1,0 +1,29 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1 class="h5 fw-bold mb-3">Export</h1>
+<div class="card shadow-sm" style="max-width: 640px;">
+  <div class="card-body">
+    <p class="text-body-secondary small">
+      Answers joined with the evidence they were judged against, so the file can
+      be used as training data directly. One row per annotator per variant×sample.
+    </p>
+    <form method="get" action="{{ url_for('admin.export_csv') }}">
+      <div class="mb-3">
+        <label class="form-label fw-semibold" for="plan">Plan</label>
+        <select class="form-select" id="plan" name="plan">
+          <option value="">Every plan</option>
+          {% for p in plans %}<option value="{{ p.plan_id }}">{{ p.plan_id }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="mb-3">
+        <label class="form-label fw-semibold" for="user">Annotator</label>
+        <select class="form-select" id="user" name="user">
+          <option value="">Everyone</option>
+          {% for u in users %}<option value="{{ u.user_id }}">{{ u.user_id }}</option>{% endfor %}
+        </select>
+      </div>
+      <button class="btn btn-primary" type="submit">Download CSV</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

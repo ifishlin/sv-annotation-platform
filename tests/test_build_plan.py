@@ -230,9 +230,14 @@ def main():
         # Drawing must not switch the app over: the new plan has no images yet.
         chk("W51b", "抽樣不會移動 current",
             bp.current_plan(sched).name.startswith("2026-08-03"))
-        bp.activate(sched, bp.previous_plans(sched)[-1])
-        chk("W51c", "activate() 才會移動 current",
-            bp.current_plan(sched) == bp.previous_plans(sched)[-1])
+        # These plans were drawn with --no-subset and have no images, so the
+        # readiness gate refuses them — force stands in for a rendered plan.
+        latest = bp.previous_plans(sched)[-1]
+        chk("W51c", "未 ready 的計畫不能啟用",
+            bp.raises_not_ready(sched, latest))
+        bp.activate(sched, latest, force=True)
+        chk("W51d", "activate() 才會移動 current",
+            bp.current_plan(sched) == latest)
 
         run(base + ["--size", "10", "--no-subset", "--interval-days", "1",
                     "--rollover", "manual", "--date", "2026-08-20"], sched)

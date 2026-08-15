@@ -1,0 +1,13 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<div class="card shadow-sm" style="max-width: 640px;">
+  <div class="card-body">
+    <h2 class="h5 fw-semibold">{{ title }}</h2>
+    <p class="text-body-secondary mb-3">{{ message }}</p>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ back }}">Back</a>
+  </div>
+</div>
+{% if reload_after %}
+  <script>setTimeout(() => location.href = "{{ back }}", {{ reload_after }}000);</script>
+{% endif %}
+{% endblock %}

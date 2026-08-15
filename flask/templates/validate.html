@@ -62,9 +62,16 @@
 
       {% if features.svtype == 'BND' %}
         <div class="alert alert-warning mt-3 mb-0 py-2 small" role="alert">
-          <strong>Inter-chromosomal breakend</strong><br>
-          The other end is on <code>{{ features.chr2 }}</code>. The plots below show
-          only the <code>{{ features.contig }}</code> side — the mate breakend is not visible.
+          <strong>Breakend</strong><br>
+          {% if mate %}
+            Two loci are joined here. Both sides are shown below:
+            <code>{{ features.contig }}:{{ features.start }}</code> and
+            <code>{{ mate[0] }}:{{ mate[1] }}</code>.
+          {% else %}
+            The mate locus could not be read from
+            <code>{{ features.alt }}</code>, so only the
+            <code>{{ features.contig }}</code> side is shown.
+          {% endif %}
         </div>
       {% endif %}
 
@@ -79,22 +86,65 @@
     <!-- plots -->
     <div class="col-lg-9">
       <div class="card shadow-sm mb-3">
-        <div class="card-header bg-white fw-semibold">Samplot</div>
+        <div class="card-header bg-white fw-semibold">
+          Samplot
+          {% if mate %}
+            <span class="text-body-secondary fw-normal ms-1">
+              — {{ features.contig }}:{{ features.start }}
+            </span>
+          {% endif %}
+        </div>
         <div class="card-body text-center">
           <img class="samplot-img" alt="samplot"
                src="{{ url_for('serve_samplot', composite_id=composite_id) }}">
         </div>
       </div>
-      <div class="card shadow-sm">
-        <div class="card-header bg-white fw-semibold">Detailed HTML Report</div>
-        <div class="card-body p-0">
-          {% if composite_id %}
-            <iframe class="igv-frame" src="{{ url_for('serve_report', composite_id=composite_id) }}"></iframe>
-          {% else %}
-            <p class="text-body-secondary p-3 mb-0">No report available for this variant.</p>
+
+      {# A breakend joins two loci; judging it from one side is judging half of it. #}
+      {% if mate %}
+        <div class="card shadow-sm mb-3">
+          <div class="card-header bg-white fw-semibold">
+            Samplot
+            <span class="text-body-secondary fw-normal ms-1">
+              — mate side, {{ mate[0] }}:{{ mate[1] }}
+            </span>
+          </div>
+          <div class="card-body text-center">
+            <img class="samplot-img" alt="samplot of the mate breakend"
+                 src="{{ url_for('serve_samplot', composite_id=composite_id, side='mate') }}">
+          </div>
+        </div>
+      {% endif %}
+
+      <div class="card shadow-sm {{ 'mb-3' if mate }}">
+        <div class="card-header bg-white fw-semibold">
+          Detailed HTML Report
+          {% if mate %}
+            <span class="text-body-secondary fw-normal ms-1">
+              — {{ features.contig }}:{{ features.start }}
+            </span>
           {% endif %}
         </div>
+        <div class="card-body p-0">
+          <iframe class="igv-frame"
+                  src="{{ url_for('serve_report', composite_id=composite_id) }}"></iframe>
+        </div>
       </div>
+
+      {% if mate %}
+        <div class="card shadow-sm">
+          <div class="card-header bg-white fw-semibold">
+            Detailed HTML Report
+            <span class="text-body-secondary fw-normal ms-1">
+              — mate side, {{ mate[0] }}:{{ mate[1] }}
+            </span>
+          </div>
+          <div class="card-body p-0">
+            <iframe class="igv-frame"
+                    src="{{ url_for('serve_report', composite_id=composite_id, side='mate') }}"></iframe>
+          </div>
+        </div>
+      {% endif %}
     </div>
   </div>
 </div>

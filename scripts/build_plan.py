@@ -246,6 +246,8 @@ def build_plan(source, usable, cfg, rng, exclude=()):
         frames.append(picked.assign(
             variant_id=variant_id,
             svtype=feature.svtype,
+            # The breakend notation, kept apart from the genotype's `alt` flag.
+            variant_alt=feature.alt,
             contig=feature.contig,
             start=int(feature.start),
             end=int(feature.end),
@@ -258,7 +260,7 @@ def build_plan(source, usable, cfg, rng, exclude=()):
 
     plan = pd.concat(frames, ignore_index=True)
     lead = ["variant_id", "sample_id", "svtype", "is_random", "family_id",
-            "contig", "start", "end", "svlen"]
+            "contig", "start", "end", "svlen", "variant_alt"]
     return plan[lead + [c for c in plan.columns if c not in lead]]
 
 
@@ -402,6 +404,15 @@ def new_plan_dir(plan_root, today, now=None):
     return base
 
 
+def raises_not_ready(plan_root, plan_dir):
+    """Does activating this plan get refused for want of images? For tests."""
+    try:
+        activate(plan_root, plan_dir)
+    except RuntimeError:
+        return True
+    return False
+
+
 def previous_plans(plan_root):
     """Existing plan directories, oldest first."""
     root = Path(plan_root)
@@ -413,8 +424,46 @@ def previous_plans(plan_root):
                   if d.is_dir() and not d.is_symlink() and (d / PLAN_FILE).exists())
 
 
-def activate(plan_root, plan_dir):
-    """Point `current` at a plan. The app reads this on startup."""
+def plan_readiness(plan_dir):
+    """Is every image this plan needs on disk?
+
+    Recomputed rather than stored: deleting a plan's images to reclaim space has
+    to take it out of service, and a flag written at generation time would go on
+    claiming otherwise.
+    """
+    plan_dir = Path(plan_dir)
+    plan_file = plan_dir / PLAN_FILE
+    if not plan_file.exists():
+        return {"ready": False, "missing": 0, "total": 0, "reason": "no plan.csv"}
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "flask"))
+    from utils import expected_outputs  # noqa: PLC0415 — avoids a circular import
+
+    plan = read_plan(plan_file)
+    reports = plan_dir / "reports"
+    missing = 0
+    for row in plan.itertuples():
+        outputs = expected_outputs(reports, row.variant_id, row.sample_id,
+                                   row._asdict())
+        missing += sum(1 for path in outputs if not Path(path).exists())
+    total = len(plan)
+    return {"ready": missing == 0, "missing": missing, "total": total,
+            "reason": "" if missing == 0 else f"{missing} files missing"}
+
+
+def activate(plan_root, plan_dir, force=False):
+    """Point `current` at a plan. The app reads this on startup.
+
+    Refuses a plan whose images are incomplete: serving one means annotators wait
+    ~15s per page while it renders, which is the thing pregeneration exists to
+    avoid.
+    """
+    state = plan_readiness(plan_dir)
+    if not state["ready"] and not force:
+        raise RuntimeError(
+            f"{Path(plan_dir).name} is not ready ({state['reason']}); "
+            "run scripts/pregenerate.py first")
+
     link = Path(plan_root) / CURRENT_LINK
     if link.is_symlink() or link.exists():
         link.unlink()
@@ -572,7 +621,9 @@ def main(argv=None):
     # every page waiting on generation. pregenerate.py activates it once the
     # images are actually there.
     if args.activate or current_plan(plan_root) is None:
-        activate(plan_root, out_dir)
+        # Bootstrapping: with no plan at all the app cannot start, so the first
+        # one is served even though its images are still to come.
+        activate(plan_root, out_dir, force=True)
     else:
         logger.info(f"'{CURRENT_LINK}' still points at "
                     f"{current_plan(plan_root).name}; run scripts/pregenerate.py "

@@ -31,7 +31,7 @@ from build_plan import (  # noqa: E402
 from config import Config  # noqa: E402
 from svdata import get_logger  # noqa: E402
 from svdata import VariantDataset  # noqa: E402
-from utils import generate_variant, report_paths  # noqa: E402
+from utils import expected_outputs, generate_variant  # noqa: E402
 
 logger = get_logger()
 logger.setLevel(logging.INFO)
@@ -56,8 +56,8 @@ def pending_rows(plan, plan_dir):
     reports = Path(plan_dir) / REPORTS_DIR
     todo = []
     for row in plan.itertuples():
-        samplot_path, report_path = report_paths(reports, row.variant_id, row.sample_id)
-        if not (Path(samplot_path).exists() and Path(report_path).exists()):
+        outputs = expected_outputs(reports, row.variant_id, row.sample_id, row._asdict())
+        if not all(Path(path).exists() for path in outputs):
             todo.append(row)
     return todo
 

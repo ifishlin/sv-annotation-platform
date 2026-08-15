@@ -16,9 +16,12 @@ from flask import Flask, abort, redirect, render_template, request, send_file, s
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 import store  # noqa: E402
+from admin import admin as admin_blueprint  # noqa: E402
 from config import DevelopmentConfig  # noqa: E402
 from svdata import VariantDataset, get_logger  # noqa: E402
-from utils import available_samples, ensure_variant, prefetch_batch  # noqa: E402
+from utils import (  # noqa: E402
+    available_samples, ensure_variant, mate_locus, prefetch_batch, report_paths,
+)
 
 logger = get_logger()
 logger.setLevel(logging.INFO)
@@ -50,6 +53,8 @@ os.makedirs(f"{VARS_REPORT_DIR}/igv", exist_ok=True)
 os.makedirs(f"{VARS_REPORT_DIR}/samplot", exist_ok=True)
 os.makedirs(WORK_DIR, exist_ok=True)
 os.makedirs(ARCHIVE_DIR, exist_ok=True)
+
+app.register_blueprint(admin_blueprint)
 
 BAM_SAMPLES = available_samples(app.config['BAM_DIR'])
 store.configure(app.config['ANNOTATION_DB'])
@@ -92,45 +97,48 @@ def split_composite_id(composite_id):
     return variant_id, sample_id
 
 @app.route("/report/<string:composite_id>")
-def serve_report(composite_id):
-    _, sample_id = composite_id.split("__")
-    report_path = f"{VARS_REPORT_DIR}/igv/{sample_id}/report_{composite_id}.html"
+@app.route("/report/<string:composite_id>/<string:side>")
+def serve_report(composite_id, side=""):
+    variant_id, sample_id = split_composite_id(composite_id)
+    _, report_path = report_paths(VARS_REPORT_DIR, variant_id, sample_id, side)
     if os.path.exists(report_path):
         return send_file(report_path)
-    else:
-        abort(404)
+    abort(404)
 
 @app.route("/samplot/<string:composite_id>")
-def serve_samplot(composite_id):
-    _, sample_id = composite_id.split("__")
-    samplot_path = f"{VARS_REPORT_DIR}/samplot/{sample_id}/samplot_{composite_id}.png"
+@app.route("/samplot/<string:composite_id>/<string:side>")
+def serve_samplot(composite_id, side=""):
+    variant_id, sample_id = split_composite_id(composite_id)
+    samplot_path, _ = report_paths(VARS_REPORT_DIR, variant_id, sample_id, side)
     if os.path.exists(samplot_path):
         return send_file(samplot_path)
-    else:
-        abort(404)
+    abort(404)
 
 @app.route("/", methods=["GET", "POST"])
 def index():
     logger.info("IN INDEX")
     if request.method == "POST":
         # get user_id from index form
-        user_id = request.form.get("user_id","").strip() #user_name
-        
-        if user_id not in session:
-            # first time login
-            session["user_id"] = user_id
-        elif session["user_id"] != user_id:
-            # different user, clear session
+        typed = request.form.get("user_id", "").strip()
+        # Ids are case-insensitive: Chris and chris were becoming two people with
+        # separate progress.
+        user_id = store.normalise_user(typed)
+        if not user_id:
+            return render_template("index.html")
+
+        if not store.is_active(user_id):
+            return render_template("index.html",
+                                   error="This account has been disabled.")
+
+        if session.get("user_id") != user_id:
             session.clear()
             session["user_id"] = user_id
+        store.upsert_user(user_id, typed)
 
         os.makedirs(f"{WORK_DIR}/{user_id}", exist_ok=True)
-        os.makedirs(f"{ARCHIVE_DIR}/{user_id}", exist_ok=True)
-        # Answers are not cached in the session: work.csv is the single source of
-        # truth and is read fresh wherever it is needed.
+        # Answers live in the database; this directory only holds per-plan scratch.
 
-        if user_id:
-            return redirect(url_for("start_batch"))
+        return redirect(url_for("start_batch"))
 
     return render_template("index.html")
 
@@ -201,6 +209,7 @@ def validate(variant_num):  # noqa: PLR0915
         sample_id=sample_id,
         features=features_dict,
         composite_id=composite_id,
+        mate=mate_locus(features_dict),
         prev_choice=prev_choice,
         prev_time=prev_time,
         plan_done=plan_done,

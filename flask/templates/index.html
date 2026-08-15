@@ -10,6 +10,7 @@
 
   <div class="card shadow-sm">
     <div class="card-body p-4">
+      {% if error %}<div class="alert alert-danger py-2 small">{{ error }}</div>{% endif %}
       <form method="post">
         <label for="user_id" class="form-label fw-semibold">User ID</label>
         <input type="text" class="form-control form-control-lg" id="user_id"

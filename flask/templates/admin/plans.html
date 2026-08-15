@@ -1,0 +1,48 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<div class="d-flex align-items-center mb-3">
+  <h1 class="h5 fw-bold mb-0">Plans</h1>
+  <a class="btn btn-sm btn-primary ms-auto" href="{{ url_for('admin.new_plan') }}">New plan</a>
+</div>
+
+<div class="card shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-sm tight mb-0 align-middle">
+      <thead class="table-light">
+        <tr>
+          <th>Plan</th><th>Started</th><th class="num">Variants</th><th class="num">Rows</th>
+          <th class="num">Answered</th><th class="num">People</th><th>Images</th><th>State</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in plans %}
+          <tr>
+            <td><a href="{{ url_for('admin.plan_detail', plan_id=p.plan_id) }}">{{ p.plan_id }}</a></td>
+            <td class="text-body-secondary">{{ p.start_date or "—" }}</td>
+            <td class="num">{{ p.variants or "—" }}</td>
+            <td class="num">{{ p.rows or "—" }}</td>
+            <td class="num">{{ p.rows_touched }}</td>
+            <td class="num">{{ p.annotators }}</td>
+            <td>
+              {% if not p.exists %}<span class="text-body-secondary">—</span>
+              {% elif p.ready %}<span class="text-success">complete</span>
+              {% else %}<span class="text-warning-emphasis">{{ p.missing }} missing</span>{% endif %}
+            </td>
+            <td>
+              {% if p.is_current %}<span class="badge text-bg-primary">serving</span>
+              {% elif not p.exists %}<span class="badge text-bg-secondary">orphan</span>
+              {% elif p.ready %}<span class="badge text-bg-success">ready</span>
+              {% else %}<span class="badge text-bg-warning">not ready</span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<p class="text-body-secondary small mt-2 mb-0">
+  Only a plan whose images are complete can be served — otherwise every page
+  waits on rendering. An <em>orphan</em> has answers in the database but no
+  directory on disk.
+</p>
+{% endblock %}
