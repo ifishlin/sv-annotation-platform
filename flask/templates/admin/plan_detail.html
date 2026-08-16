@@ -22,11 +22,36 @@
     {% if plan.exists and not plan.is_current %}
       <form method="post" action="{{ url_for('admin.purge_reports', plan_id=plan.plan_id) }}"
             onsubmit="return confirm('Delete this plan\'s images? The plan and its summary are kept.')">
-        <button class="btn btn-sm btn-outline-danger">Delete images</button>
+        <button class="btn btn-sm btn-outline-danger">Delete images only</button>
       </form>
     {% endif %}
   </div>
 </div>
+
+{% if not plan.is_current %}
+  <div class="card border-danger mb-4">
+    <div class="card-body">
+      <h6 class="card-title text-danger">Delete this plan completely</h6>
+      <p class="small text-muted mb-3">
+        Removes the plan directory, its summary, every image, and all
+        {{ plan.answers }} annotation{{ '' if plan.answers == 1 else 's' }}
+        recorded against it. Nothing is kept and there is no undo. Type the plan
+        id to confirm.
+      </p>
+      <form method="post" class="row g-2 align-items-center"
+            action="{{ url_for('admin.delete_plan', plan_id=plan.plan_id) }}"
+            onsubmit="return confirm('Delete {{ plan.plan_id }} and its annotations? This cannot be undone.')">
+        <div class="col-auto">
+          <input type="text" name="confirm" class="form-control form-control-sm"
+                 placeholder="{{ plan.plan_id }}" autocomplete="off" required>
+        </div>
+        <div class="col-auto">
+          <button class="btn btn-sm btn-danger">Delete everything</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endif %}
 
 {% if job and job.status == 'running' and job.plan_id == plan.plan_id %}
   <div class="alert alert-info" id="progress">
@@ -113,7 +138,7 @@
         <table class="table table-sm tight mb-0">
           <thead class="table-light">
             <tr><th>Annotator</th><th class="num">Rows</th><th class="num">Share</th>
-              <th>HomRef / Het / HomAlt / Unk</th><th>Last</th></tr>
+              <th>HomRef / Het / HomAlt / Unk</th><th>Last</th><th></th></tr>
           </thead>
           <tbody>
             {% for c in contribution %}
@@ -127,6 +152,8 @@
                   {{ c.choices.get('HOMALT', 0) }} / {{ c.choices.get('UNK', 0) }}
                 </td>
                 <td class="text-body-secondary">{{ c.finished }}</td>
+                <td><a class="btn btn-sm btn-outline-secondary py-0"
+                       href="{{ url_for('admin.plan_annotations', plan_id=plan.plan_id, user=c.user_id) }}">Answers</a></td>
               </tr>
             {% endfor %}
           </tbody>

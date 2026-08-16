@@ -19,7 +19,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "flask"))
 
 import store  # noqa: E402
-from build_plan import plan_readiness, previous_plans  # noqa: E402
+from build_plan import (  # noqa: E402
+    SUMMARY_FILE, plan_readiness, previous_plans, read_plan,
+)
 from config import Config  # noqa: E402
 
 RESULTS = []
@@ -29,6 +31,13 @@ def chk(tid, desc, ok, note=""):
     RESULTS.append((tid, desc, bool(ok), note))
     if not ok:
         print(f"  [{tid}] FAIL {desc} :: {note}", flush=True)
+
+
+def _probe_row(plan_id):
+    """A (variant, sample) pair that really is in this plan."""
+    plan = read_plan(Path(Config.PLAN_ROOT) / plan_id / "plan.csv")
+    row = plan.iloc[0]
+    return row.variant_id, row.sample_id
 
 
 def main():
@@ -143,6 +152,54 @@ def main():
             chk("D22", "服務中的計畫不可刪圖", "Cannot delete" in blocked.text)
             chk("D23", "服務中的計畫沒有啟用按鈕",
                 "Serve this plan" not in s.get(f"{B}/admin/plans/{current}").text)
+            full = s.post(f"{B}/admin/plans/{current}/delete",
+                          data={"confirm": current})
+            chk("D22b", "服務中的計畫不可全刪", "Cannot delete" in full.text)
+            chk("D22c", "刪除訊息的返回鍵指向計畫清單",
+                'href="/admin/plans"' in blocked.text)
+
+    # full deletion, on a throwaway plan so nothing real is lost
+    throwaway = Path(Config.PLAN_ROOT) / "9999-01-01T000000"
+    (throwaway / "reports").mkdir(parents=True, exist_ok=True)
+    (throwaway / "reports" / "junk.png").write_bytes(b"x" * 1024)
+    (throwaway / SUMMARY_FILE).write_text("throwaway\n")
+    store.record(throwaway.name, "qa_main", "v1", "s1", "HET")
+
+    refused = s.post(f"{B}/admin/plans/{throwaway.name}/delete",
+                     data={"confirm": "not-the-id"})
+    chk("D22d", "確認字串不符則不全刪",
+        throwaway.exists() and "Not deleted" in refused.text)
+
+    done = s.post(f"{B}/admin/plans/{throwaway.name}/delete",
+                  data={"confirm": throwaway.name})
+    chk("D22e", "全刪移除整個計畫目錄", not throwaway.exists())
+    chk("D22f", "全刪一併移除該計畫的標註",
+        store.count_for(throwaway.name, "qa_main") == 0)
+    chk("D22g", "全刪後返回鍵指向計畫清單", 'href="/admin/plans"' in done.text)
+
+    # ---------- D. per-annotator answers against a plan ----------
+    if plan_id:
+        store.record(plan_id, "qa_main", *_probe_row(plan_id), "HET")
+        page = s.get(f"{B}/admin/plans/{plan_id}/annotations?user=qa_main").text
+        chk("D26", "可查單一使用者在單一計畫的標註",
+            "rows answered" in page and "qa_main" in page)
+        chk("D27", "未遮蔽：顯示 evidence 欄位",
+            all(word in page for word in ("dhfc", "smoove", "delly")))
+        chk("D28", "BND 的 ALT 以可讀方式呈現",
+            "→" in page or "←" in page or "BND" not in page)
+        chk("D29", "未指定使用者時仍列出計畫的列",
+            "choose an annotator" in
+            s.get(f"{B}/admin/plans/{plan_id}/annotations").text)
+        chk("D30", "使用者 id 不分大小寫",
+            "rows answered" in
+            s.get(f"{B}/admin/plans/{plan_id}/annotations?user=QA_MAIN").text)
+        chk("D31", "未登入者看不到",
+            requests.Session().get(
+                f"{B}/admin/plans/{plan_id}/annotations?user=qa_main",
+                allow_redirects=False).status_code == 302)
+    chk("D32", "計畫目錄不存在時給出說明而非例外",
+        "No plan on disk" in
+        s.get(f"{B}/admin/plans/9999-01-01T000000/annotations").text)
 
     # a plan that is not ready cannot be activated
     not_ready = [p for p in plans

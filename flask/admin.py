@@ -10,6 +10,8 @@ an unconfigured admin area should not advertise that it exists.
 
 import functools
 import io
+import shutil
+import signal
 import json
 import os
 import subprocess
@@ -24,6 +26,7 @@ from flask import (Blueprint, Response, abort, current_app, redirect,
 
 import store
 from svdata import get_logger
+from utils import for_display
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -40,6 +43,10 @@ admin = Blueprint("admin", __name__, url_prefix="/admin")
 # progress display could only describe one of them.
 _job_lock = threading.Lock()
 _job = None
+
+
+def under_gunicorn():
+    return "gunicorn" in os.environ.get("SERVER_SOFTWARE", "").lower()
 
 
 def token():
@@ -238,6 +245,59 @@ def plan_detail(plan_id):
     )
 
 
+@admin.route("/plans/<plan_id>/annotations")
+@requires_admin
+def plan_annotations(plan_id):
+    """One annotator's answers against every row of one plan.
+
+    The annotator's own progress page can only show the plan being served, and
+    shows it blinded — the evidence columns are what an answer is meant to be
+    independent of. Here neither restriction applies: any plan still on disk can
+    be read, and an organiser checking the work needs to see what was judged.
+    """
+    directory = plan_root() / plan_id
+    if not (directory / PLAN_FILE).exists():
+        return render_template("admin/message.html", title="No plan on disk",
+                               message=f"{plan_id} has answers in the database but "
+                                       "its directory is gone, so there are no rows "
+                                       "to show them against.",
+                               back=url_for("admin.plan_detail", plan_id=plan_id))
+
+    user_id = store.normalise_user(request.args.get("user", ""))
+    plan = read_plan(directory / PLAN_FILE)
+
+    answers = store.answers_for(plan_id, user_id) if user_id else {}
+    if answers:
+        answered = pd.DataFrame(answers.values())[
+            ["variant_id", "sample_id", "choice", "updated_at"]
+        ].rename(columns={"updated_at": "timestamp"})
+        plan = plan.merge(answered, on=["variant_id", "sample_id"], how="left")
+    else:
+        plan = plan.assign(choice="", timestamp="")
+
+    plan = for_display(plan)
+    answered_count = int((plan.choice != "").sum())
+
+    # One shade per variant, so its four rows read as a block.
+    bands, previous, band = [], None, 0
+    for variant_id in plan.variant_id:
+        if variant_id != previous:
+            previous, band = variant_id, 1 - band
+        bands.append(band)
+
+    return render_template(
+        "admin/annotations.html",
+        plan_id=plan_id,
+        user_id=user_id,
+        users=[c["user_id"] for c in store.contribution(plan_id)],
+        header=list(plan.columns),
+        rows=list(plan.itertuples(index=False, name=None)),
+        bands=bands,
+        annotated=answered_count,
+        job=job_state(),
+    )
+
+
 @admin.route("/plans/new", methods=["GET", "POST"])
 @requires_admin
 def new_plan():
@@ -298,11 +358,18 @@ def activate_plan(plan_id):
                                back=url_for("admin.plan_detail", plan_id=plan_id))
 
     # The plan is read once at startup, so serving a different one means coming
-    # back as a new process. execv replaces this one in place: same pid, same
-    # socket, no supervisor needed to bring it back.
+    # back as a new process.
     def restart():
         logger.info(f"restarting to serve {plan_id}")
-        os.execv(sys.executable, [sys.executable] + sys.argv)
+        if under_gunicorn():
+            # Re-execing a worker would replace it with a second master. HUP
+            # asks the real master to bring workers back, which re-imports the
+            # app and so re-reads the plan.
+            os.kill(os.getppid(), signal.SIGHUP)
+        else:
+            # execv replaces this process in place: same pid, same socket, no
+            # supervisor needed to bring it back.
+            os.execv(sys.executable, [sys.executable] + sys.argv)
 
     threading.Timer(1.0, restart).start()
     return render_template("admin/message.html", title="Activated",
@@ -311,28 +378,67 @@ def activate_plan(plan_id):
                            back=url_for("admin.plans"), reload_after=4)
 
 
+def _directory_size(path):
+    return sum(f.stat().st_size for f in Path(path).rglob("*") if f.is_file()) \
+        if Path(path).exists() else 0
+
+
+def _serving(plan_id):
+    active = current_plan(plan_root())
+    return active is not None and active.name == plan_id
+
+
 @admin.route("/plans/<plan_id>/purge-reports", methods=["POST"])
 @requires_admin
 def purge_reports(plan_id):
-    directory = plan_root() / plan_id
-    active = current_plan(plan_root())
-    if active is not None and active.name == plan_id:
+    """Reclaim the space without losing the record of what was asked."""
+    if _serving(plan_id):
         return render_template("admin/message.html", title="Cannot delete",
                                message="This plan is being served. Activate "
                                        "another one first.",
-                               back=url_for("admin.plan_detail", plan_id=plan_id))
+                               back=url_for("admin.plans"))
 
-    reports = directory / "reports"
-    freed = sum(f.stat().st_size for f in reports.rglob("*") if f.is_file()) \
-        if reports.exists() else 0
+    reports = plan_root() / plan_id / "reports"
+    freed = _directory_size(reports)
     if reports.exists():
-        import shutil  # noqa: PLC0415
         shutil.rmtree(reports)
-    logger.info(f"removed reports for {plan_id}, freeing {freed / 1e6:.0f} MB")
+    logger.info(f"removed images for {plan_id}, freeing {freed / 1e6:.0f} MB")
     return render_template("admin/message.html", title="Images removed",
                            message=f"Freed {freed / 1e6:.0f} MB. The plan and its "
-                                   "summary are kept; re-render to serve it again.",
-                           back=url_for("admin.plan_detail", plan_id=plan_id))
+                                   "summary are kept; render again to serve it.",
+                           back=url_for("admin.plans"))
+
+
+@admin.route("/plans/<plan_id>/delete", methods=["POST"])
+@requires_admin
+def delete_plan(plan_id):
+    """Remove a plan entirely, answers included.
+
+    Deliberately harder to reach than deleting the images: without the plan
+    there is no record of what was put in front of anyone, so the answers would
+    survive as numbers nobody can interpret. Deleting both is the honest option,
+    and typing the id is the confirmation.
+    """
+    if _serving(plan_id):
+        return render_template("admin/message.html", title="Cannot delete",
+                               message="This plan is being served. Activate "
+                                       "another one first.",
+                               back=url_for("admin.plans"))
+    if request.form.get("confirm") != plan_id:
+        return render_template("admin/message.html", title="Not deleted",
+                               message="The confirmation did not match the plan id.",
+                               back=url_for("admin.plans"))
+
+    directory = plan_root() / plan_id
+    freed = _directory_size(directory)
+    if directory.exists():
+        shutil.rmtree(directory)
+    removed = store.forget_plan(plan_id)
+    logger.info(f"deleted plan {plan_id}: {freed / 1e6:.0f} MB and {removed} answers")
+    return render_template("admin/message.html", title="Plan deleted",
+                           message=f"Removed {plan_id}: {freed / 1e6:.0f} MB of "
+                                   f"files and {removed} annotations.",
+                           back=url_for("admin.plans"))
 
 
 @admin.route("/users")

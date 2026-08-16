@@ -1,164 +1,196 @@
 # Installation
 
-The platform is a Flask app plus a few scripts. It shells out to two external
-tools to render each variant, and those are the only awkward part of the setup:
-they are bioinformatics tools with their own dependencies, and one of them still
-wants an older Python than the app does.
-
-- **Python 3.12+** for the app, scripts and tests
-- **[samplot](https://github.com/ryanlayer/samplot)** — draws the coverage /
-  read-pair image for a region
-- **[igv-reports](https://github.com/igvteam/igv-reports)** — builds the
-  self-contained IGV page embedded beside it
-- **samtools** (optional) — only if you want to inspect the alignments yourself
-
-Everything else is pure Python.
-
----
-
-## 1. The application
+From nothing to a running site. The only things expected to be on the machine
+already are **git** and **curl** — uv brings its own Python, and neither conda
+nor htslib is needed anywhere.
 
 ```bash
-git clone <this repo>
+git clone https://github.com/ifishlin/sv-annotation-platform.git
 cd sv-annotation-platform
-
-python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+./scripts/bootstrap.sh
 ```
 
-## 2. The rendering tools
+That installs everything, generates the synthetic demo data, and tells you what
+to run next. It is safe to re-run: each step checks whether it has already been
+done. The rest of this file is what it does, for when a step needs doing by
+hand.
 
-They are kept out of `requirements.txt` on purpose. samplot pins an older
-matplotlib and, at the time of writing, is happiest on Python 3.10; installing it
-into the same environment as the app tends to drag the app's dependencies
-backwards. Give each one its own environment and point the app at the
-executables.
-
-### With conda (recommended)
+## 1. uv
 
 ```bash
-conda create -n samplot_env -c bioconda -c conda-forge python=3.10 samplot -y
-conda create -n igv_env     -c bioconda -c conda-forge python=3.11 igv-reports -y
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"      # add to ~/.bashrc as well
 ```
 
-### With pip and separate virtualenvs
+## 2. The application
 
 ```bash
-python3.10 -m venv ~/.venvs/samplot && ~/.venvs/samplot/bin/pip install samplot
-python3 -m venv ~/.venvs/igv        && ~/.venvs/igv/bin/pip install igv-reports
+uv sync --group serve --group test
 ```
 
-### Point the app at them
+Five packages and their dependencies: Flask, pandas, numpy, h5py and PyTables.
+`--group serve` adds gunicorn, `--group test` the test suites, `--group demo`
+the pysam needed to write the demo alignments.
 
-If both are already on your `PATH`, nothing to do — the defaults are `samplot`
-and `create_report`. Otherwise:
+Run everything through `uv run`, which keeps the environment in step by itself:
 
 ```bash
-export SV_SAMPLOT_BIN="$HOME/miniconda3/envs/samplot_env/bin/samplot"
-export SV_IGVREPORT_BIN="$HOME/miniconda3/envs/igv_env/bin/create_report"
+uv run scripts/build_plan.py
+uv run tests/test_app_plan.py
+```
+
+The system Python is never used, whatever version it is; uv downloads the one
+this project asks for.
+
+## 3. The two rendering tools
+
+samplot draws the coverage image, igv-reports builds the browser beside it.
+Neither can share an environment with the application — samplot needs numpy<2
+and an older matplotlib — so each gets one of its own.
+
+```bash
+uv tool install igv-reports
+uv tool install --python 3.10 --with "numpy<2" \
+    git+https://github.com/ryanlayer/samplot
+```
+
+Two traps, both silent:
+
+* the `samplot` on PyPI is an unrelated placeholder at version 0.0.1, so the
+  real one has to come from its repository;
+* without the `numpy<2` constraint it installs cleanly and then fails at run
+  time with `numpy.core.multiarray failed to import`.
+
+Both land in `~/.local/bin`, which is where the configuration looks first —
+ahead of a plain PATH lookup, because a conda base environment can shadow them
+with a copy that no longer runs. To use copies from elsewhere:
+
+```bash
+export SV_SAMPLOT_BIN=/path/to/samplot
+export SV_IGVREPORT_BIN=/path/to/create_report
 ```
 
 Check they answer:
 
 ```bash
-"$SV_SAMPLOT_BIN" --version        # samplot 1.3.0
-"$SV_IGVREPORT_BIN" --help | head -1
+~/.local/bin/samplot --version        # samplot 1.3.1
+~/.local/bin/create_report --help | head -1
 ```
 
-## 3. Run it
+## 4. Data
+
+The bundled demo data is generated, not shipped:
 
 ```bash
-python scripts/make_demo_data.py   # synthetic callset + alignments (~30s, 33 MB)
-python scripts/build_plan.py       # draw the rows to annotate (~1s)
-python scripts/pregenerate.py      # render every image up front (~6 min)
-python flask/app.py                # http://127.0.0.1:5000
-
-# with the admin section
-SV_ADMIN_TOKEN=choose-something python flask/app.py   # /admin
+uv run --group demo scripts/make_demo_data.py    # synthetic callset + alignments
 ```
+
+Everything in it comes from a random number generator — coordinates, read
+sequences, genotypes, evidence values. Nothing is derived from any real cohort.
+The alignments do carry the signals the plots are meant to show: coverage
+halving across a heterozygous deletion, doubling across a duplication, pairs
+spanning a breakpoint.
+
+For a real callset, point the configuration at it instead:
+
+```bash
+export SV_VDS=/path/to/callset.hdf5   # variants and per-sample evidence
+export SV_BAM_DIR=/path/to/bam        # <sample>/<sample>.bam plus .bai
+export SV_GENOME=hg19                 # must match how it was called
+uv run scripts/check_data.py          # says what it can and cannot find
+```
+
+`svdata/dataset.py` documents the HDF5 layout expected.
+
+## 5. A plan, and its images
+
+```bash
+uv run scripts/build_plan.py       # choose the rows to annotate
+uv run scripts/pregenerate.py      # render every image, then activate the plan
+```
+
+`pregenerate.py` refuses to activate a plan whose images are incomplete, so a
+half-rendered plan is never put in front of an annotator.
+
+## 6. Serving it
+
+```bash
+SV_ADMIN_TOKEN=choose-something \
+uv run gunicorn --workers 1 --timeout 300 --bind 127.0.0.1:8000 wsgi:application
+```
+
+**One worker.** The plan and the callset are read once at startup and held in
+the process, and the administration section's render job lives in module state;
+a second worker would hold its own copy of both. Concurrency comes from
+`SV_MAX_THREADS`, which bounds the renders — the only slow thing here.
+`--timeout 300` because the default of 30 seconds kills a worker in the middle
+of rendering one.
+
+`deploy/sv-annotation.service` is the same thing as a systemd unit.
+
+`python flask/app.py` still works and is what to use while developing: Flask's
+development server, single threaded, its debugger only on with `SV_DEBUG=1`.
 
 Sign in with any name. The plan is shared, so a second name sees the same rows —
 that is what makes two annotators comparable.
 
-## 4. Run the tests
-
-```bash
-python tests/test_store.py                 # storage: schema, upserts, concurrency
-python tests/test_build_plan.py            # sampling and scheduling
-python tests/test_plan_randomness.py       # ten plans, checked for bias
-python tests/test_app_plan.py              # the app, over HTTP (start it first)
-```
-
----
-
 ## Optional: a gene track
 
-Reports render without gene annotations unless you supply a UCSC refGene table.
-It must match the build your data was called against — gene positions differ by
-megabases between hg19 and hg38.
+Skipped by default, because the demo variants sit at invented coordinates where
+real gene models would line up with nothing. Against a real cohort it is worth
+having, and the two tools want different formats:
 
 ```bash
-curl -O https://hgdownload.soe.ucsc.edu/goldenPath/hg19/database/refGene.txt.gz
-gunzip -c refGene.txt.gz | sort -k3,3 -k5,5n | bgzip > refGene.hg19.txt.gz
-tabix -s 3 -b 5 -e 6 -0 refGene.hg19.txt.gz
-
-export SV_REFGENE="$PWD/refGene.hg19.txt.gz"
+# samplot: GENCODE GFF3, reshaped into what it can actually draw
+uv run --with pysam scripts/make_samplot_gff3.py annotations/samplot.grch37.gff3.gz
 ```
 
-`bgzip` and `tabix` come with samtools/htslib.
+`SV_WITH_GENES=1 ./scripts/bootstrap.sh` does that as part of the install.
+`annotations/README.md` covers both tracks, including the UCSC refGene table
+igv-reports takes when no hosted genome id is set.
 
----
-
-## Using your own data
-
-Nothing about the platform is specific to the bundled demo. Point it at a real
-callset and the same code runs:
-
-```bash
-export SV_VDS=/path/to/callset.hdf5      # variants + per-sample evidence
-export SV_BAM_DIR=/path/to/bam           # <sample>/<sample>.bam plus .bai
-export SV_GENOME=hg19                    # must match how it was called
-python scripts/build_plan.py
-```
-
-`svdata/dataset.py` documents the HDF5 layout it expects.
-
-### Every setting
+## Every setting
 
 | Variable | Default | What it does |
 |---|---|---|
-| `SV_DATA_DIR` | `./data` | Where the demo data lives |
+| `SV_DATA_DIR` | `./data` | Where the callset and alignments live |
 | `SV_VDS` | `$SV_DATA_DIR/callset.hdf5` | The callset to draw plans from |
 | `SV_BAM_DIR` | `$SV_DATA_DIR/bam` | One directory per sample |
-| `SV_SAMPLOT_BIN` | `samplot` | samplot executable |
-| `SV_IGVREPORT_BIN` | `create_report` | igv-reports executable |
 | `SV_GENOME` | `hg19` | igv.js genome id |
-| `SV_REFGENE` | *(unset)* | Optional gene track |
+| `SV_REFGENE` | *(unset)* | Gene track for igv-reports; only used when `SV_GENOME` is unset |
+| `SV_TRANSCRIPTS` | `annotations/samplot.grch37.gff3.gz` | Gene track for samplot |
+| `SV_SAMPLOT_BIN` | `~/.local/bin/samplot` | samplot executable |
+| `SV_IGVREPORT_BIN` | `~/.local/bin/create_report` | igv-reports executable |
 | `SV_PLAN_ROOT` | `./plans` | Where plans are written |
 | `SV_PLAN_SIZE` | `30` | Variants per plan |
 | `SV_ANNOTATION_DB` | `./annotations.db` | Collected answers |
 | `SV_MAX_THREADS` | `4` | Concurrent renders |
+| `SV_SAMPLOT_Z` | `2` | Stdevs from the mean before an insert size counts as odd |
 | `SV_SECRET_KEY` | `dev` | Flask session key — change it if exposed |
 | `SV_ADMIN_TOKEN` | *(unset)* | Enables `/admin`; unset means it 404s |
+| `SV_DEBUG` | *(unset)* | `1` turns on Flask's debugger in the dev server |
 
----
+## Working offline
+
+A finished report embeds everything it draws — reference sequence, genes, reads
+— as data URIs, but igv-reports' own template loads igv.js from a CDN, and
+without it the browser panel does not appear at all. `flask/igv_template.html`
+points at `flask/static/igv.min.js` instead, so reports work on a machine with
+no route out. If igv-reports or igv.js is upgraded, re-copy that template from
+`igv_reports/templates/variant_template.html` and re-apply the one-line change.
 
 ## Troubleshooting
 
 **`no plan at plans/current/plan.csv`**
-Run `scripts/build_plan.py` then `scripts/pregenerate.py`. The plan is only
-activated once all of its images exist, so a half-rendered plan is never served.
+Run `build_plan.py` then `pregenerate.py`.
 
 **Pages take ~15 seconds each**
 Rendering is happening on demand, which means `pregenerate.py` has not finished.
 Re-run it; it skips what is already there.
 
-**`FileNotFoundError` naming your samplot or create_report path**
-The executable is not where `SV_SAMPLOT_BIN` / `SV_IGVREPORT_BIN` say it is.
-
-**igv-reports fails on a track**
-A `SV_REFGENE` that does not exist. Unset it to render without genes.
+**`FileNotFoundError` naming samplot or create_report**
+The executable is not where the configuration says. Check with
+`uv tool list`.
 
 **The IGV panel disagrees with the reference sequence**
 Expected with the demo data: its reads are random sequence, while igv.js loads

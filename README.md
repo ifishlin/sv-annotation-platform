@@ -14,12 +14,14 @@ around the process that the resulting labels can actually be used.
 Bundled with synthetic data, so it runs end to end without access to any cohort.
 
 ```bash
-pip install -r requirements.txt
-python scripts/make_demo_data.py   # synthetic callset + alignments
-python scripts/build_plan.py       # choose what to annotate
-python scripts/pregenerate.py      # render every image up front
-python flask/app.py                # http://127.0.0.1:5000
+./scripts/bootstrap.sh             # uv, the two rendering tools, demo data
+uv run scripts/build_plan.py       # choose what to annotate
+uv run scripts/pregenerate.py      # render every image up front
+uv run flask/app.py                # http://127.0.0.1:5000
 ```
+
+Nothing has to be installed first beyond git and curl: uv brings its own Python,
+and the two rendering tools get environments of their own.
 
 Full setup, including the two external rendering tools, is in
 [INSTALL.md](INSTALL.md).
@@ -89,12 +91,20 @@ counted separately, plus Cohen's kappa, because a task whose answers are mostly
 HOMREF flatters raw agreement. Which rows they disagreed on. Who has been signing
 in, and blocking anyone who should not be.
 
+It also shows one annotator's answers against every row of any plan still on
+disk, unblinded — the annotator's own progress page can only show the plan being
+served, and hides the evidence, which is right for the person answering and
+wrong for the person checking.
+
 Plans are managed there too: draw one from a form, watch its images render, and
 serve it — but only once every image exists, since a half-rendered plan puts the
 15-second wait back in front of the annotator. Activating restarts the server in
-place (`execv`, same pid, same socket) because the plan is read at startup.
-Deleting a plan removes only its images, which are 99% of the space; the plan and
-its summary stay, so what was asked remains on the record.
+place because the plan is read at startup: `execv` under the development server,
+a HUP to the master under gunicorn, where re-execing a worker would leave a
+second master behind. Deleting comes in two forms: images only, which reclaims
+99% of the space while keeping the record of what was asked, and a full delete
+that also drops the plan's answers, since answers to questions nobody can
+reconstruct are numbers without meaning.
 
 Exports join the answers to the evidence they were judged against, for the whole
 database or one plan or one person.
@@ -118,20 +128,21 @@ now, and two tabs no longer overwrite each other.
 
 ```
 flask/          the application
-scripts/        plan building, pre-rendering, export, demo data
+scripts/        plan building, pre-rendering, export, demo data, install
 svdata/         reading callsets from HDF5
-tests/          194 checks across five suites
+deploy/         a systemd unit
+tests/          203 checks across five suites
 data/           synthetic callset and alignments
 ```
 
 ## Tests
 
 ```bash
-python tests/test_store.py            # 45  schema, upserts, concurrency, migration
-python tests/test_build_plan.py       # 45  sampling, subsetting, scheduling
-python tests/test_plan_randomness.py  # 15  ten plans, checked for bias
-python tests/test_app_plan.py         # 41  the app, over HTTP
-python tests/test_admin.py            # 44  access, plans, users, agreement, export
+uv run tests/test_store.py            # 45  schema, upserts, concurrency, migration
+uv run tests/test_build_plan.py       # 45  sampling, subsetting, scheduling
+uv run tests/test_plan_randomness.py  # 15  ten plans, checked for bias
+uv run tests/test_app_plan.py         # 41  the app, over HTTP
+uv run tests/test_admin.py            # 57  access, plans, users, agreement, export
 ```
 
 The randomness suite is the interesting one: it draws ten plans and checks the

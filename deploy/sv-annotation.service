@@ -1,0 +1,46 @@
+# Serving the annotation site. Copy to /etc/systemd/system/, edit the paths and
+# the token, then:
+#
+#   systemctl daemon-reload
+#   systemctl enable --now sv-annotation
+#   journalctl -u sv-annotation -f
+#
+# One worker, deliberately. The plan and the callset are read once at startup
+# and held in the process, and the admin section's render job lives in module
+# state; a second worker would hold its own copy of both. Concurrency comes from
+# SV_MAX_THREADS instead, which bounds the renders — the only slow thing here.
+
+[Unit]
+Description=SV annotation site
+After=network.target
+# If the alignments are on a network mount, wait for it:
+# RequiresMountsFor=/mnt/bams
+
+[Service]
+Type=exec
+User=svannot
+Group=svannot
+WorkingDirectory=/srv/sv_report
+
+Environment=SV_DATA_DIR=/srv/sv_data
+Environment=SV_BAM_DIR=/mnt/bams
+Environment=SV_MAX_THREADS=4
+# Generate with: python -c "import secrets; print(secrets.token_hex(32))"
+Environment=SV_SECRET_KEY=CHANGE-ME
+# Unset this and /admin stops existing rather than answering 403.
+Environment=SV_ADMIN_TOKEN=CHANGE-ME
+
+# --timeout 300: rendering a variant on demand can take half a minute, and the
+# default of 30s kills the worker mid-render.
+ExecStart=/usr/bin/env uv run --only-group web --only-group serve \
+    gunicorn --workers 1 --threads 8 --timeout 300 \
+             --bind 127.0.0.1:8000 wsgi:application
+
+# Activating a plan asks the master to bring the workers back, so the process
+# must survive its own HUP rather than being treated as a failure.
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

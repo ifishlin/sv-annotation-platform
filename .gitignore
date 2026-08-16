@@ -18,3 +18,10 @@ temp/
 
 # Test scratch space
 tests/.work/
+
+# Scratch VCFs written while rendering
+flask/temp/
+
+# Reference tracks — large and re-downloadable; see annotations/README.md
+annotations/*.gz
+annotations/*.tbi

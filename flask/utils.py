@@ -5,11 +5,15 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 import threading
 
+import pandas as pd
+
 from svdata import get_logger
 
 logger = get_logger()
 
-TEMP_DIR = "temp"
+# Absolute: the app runs from flask/ and the scripts from the repo root, so a
+# relative path put the scratch VCFs in two different places.
+TEMP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "temp")
 #from flask import current_app
 
 def available_samples(bam_dir):
@@ -32,25 +36,55 @@ def available_samples(bam_dir):
     return found
 
 
-def run_samplot(app, sample_id, samplot_path, sv_type, chrom, start, end, flaking_size=1000):
-    logger.info("Samplot not found, Generate new one.")
+def samplot_extent(sv_type, start, end, svlen=None):
+    """The interval to draw, and how much context to draw around it.
+
+    An insertion occupies no reference bases, so its start and end are two bases
+    apart however long the inserted sequence is — and samplot titles the plot
+    from that span, announcing a 315bp insertion as "2.0 bp INS". Drawing it at
+    the length of what was inserted is the reading an annotator expects.
+
+    The window then scales with the event: 500bp of context suits a small
+    indel and tells you nothing about a 15kb deletion.
+    """
+    span = max(int(end) - int(start), 0)
+    if sv_type == "INS" and svlen:
+        span = max(span, abs(int(svlen)))
+        end = int(start) + span
+    window = int(min(max(500, span), 5000))
+    return int(start), int(end), window
+
+
+def run_samplot(app, sample_id, samplot_path, sv_type, chrom, start, end,
+                svlen=None):
     BAM_DIR = app.config['BAM_DIR']
     SAMPLOT_BIN = app.config['SAMPLOT_BIN']
     bam_file = f"{BAM_DIR}/{sample_id}/{sample_id}.bam"
     # -s/-e are the variant's own coordinates; samplot draws the flanking
     # context itself via -w, so padding them here would misreport the SV extent.
-    flanking_size = app.config.get("FLANKING_SIZE", flaking_size)
+    start, end, window = samplot_extent(sv_type, start, end, svlen)
+
     cmd = [
         SAMPLOT_BIN, "plot",
         "-n", sample_id,
         "-b", bam_file,
         "-o", tmp_path := f"{samplot_path}.{os.getpid()}.{threading.get_ident()}.tmp.png",
         "-t", sv_type,
-        "-c", chrom,
+        "-c", str(chrom),
         "-s", str(start),
         "-e", str(end),
-        "-w", str(flanking_size // 2)
+        "-w", str(window),
+        # How far an insert size must sit from the mean before samplot draws the
+        # pair. The default of 4 stdevs shows almost nothing for insertions,
+        # whose signal is a handful of shortened pairs and split reads.
+        "-z", str(app.config.get("SAMPLOT_Z", 2)),
     ]
+
+    transcripts = app.config.get("TRANSCRIPTS", "")
+    if transcripts and os.path.exists(transcripts):
+        cmd += ["-T", transcripts, "--transcript_filename", "genes"]
+    elif transcripts:
+        logger.warning(f"TRANSCRIPTS not found at {transcripts}; drawing without genes")
 
     logger.info(" ".join(cmd))
 
@@ -100,6 +134,60 @@ def mate_locus(features):
     return match.group(1), int(match.group(2))
 
 
+# The four breakend forms. Which side the bracket sits on says whether the mate
+# is joined before or after this position; which way it points says whether the
+# mate is taken in reverse.
+_BREAKEND_FORMS = (  # pattern, mate lands after this position, mate is inverted
+    (re.compile(r"^\w*\[([^\[\]:]+):(\d+)\[$"), True, False),
+    (re.compile(r"^\w*\]([^\[\]:]+):(\d+)\]$"), True, True),
+    (re.compile(r"^\]([^\[\]:]+):(\d+)\]\w*$"), False, False),
+    (re.compile(r"^\[([^\[\]:]+):(\d+)\[\w*$"), False, True),
+)
+
+
+def describe_alt(value):
+    """The ALT allele as something worth reading, in one column's width.
+
+    Symbolic alleles say what they are already. A breakend does not: nobody
+    reads "N]22:43498995]" and sees a join to chromosome 22 at 43.5 Mb without
+    working through where the brackets sit and which way they point. The arrow
+    is which side of this position the mate lands on, and "inv" is the mate
+    arriving reverse-complemented — the pairs crossing that junction point the
+    same way instead of towards each other.
+    """
+    text = str(value or "").strip()
+    for pattern, after, inverted in _BREAKEND_FORMS:
+        match = pattern.match(text)
+        if match:
+            contig, position = match.group(1), int(match.group(2))
+            return (f"{'→' if after else '←'} {contig}:{position:,}"
+                    f"{' inv' if inverted else ''}")
+    return text
+
+
+def for_display(df):
+    """Round and flatten a frame so the table reads at a glance."""
+    out = df.copy()
+    if "variant_alt" in out:
+        # Breakend notation is unreadable at a glance; say what it joins to.
+        out["variant_alt"] = out["variant_alt"].map(describe_alt)
+    if "is_random" in out:
+        # Which sampling layer the row came from; must be readable, and must not
+        # be flattened by the generic boolean pass below.
+        out["is_random"] = out["is_random"].map(
+            lambda v: "random" if bool(v) else "quota")
+    for column in out.columns:
+        if pd.api.types.is_bool_dtype(out[column]):
+            out[column] = out[column].map({True: "yes", False: ""})
+        elif pd.api.types.is_float_dtype(out[column]):
+            # Callers are 0/1 flags; only dhfc carries meaningful decimals.
+            out[column] = out[column].map(
+                lambda v: "" if pd.isna(v) else
+                (f"{v:.0f}" if float(v).is_integer() else f"{v:.3f}")
+            )
+    return out.fillna("")
+
+
 def expected_outputs(vars_report_dir, variant_id, sample_id, features):
     """Every file this row needs before it can be served."""
     paths = list(report_paths(vars_report_dir, variant_id, sample_id))
@@ -138,12 +226,15 @@ def generate_variant(variant_id, sample_id, features, vars_report_dir=None, app=
     if not os.path.exists(samplot_path):
         logger.info(f"[samplot] generating {variant_id}__{sample_id}")
         run_samplot(app, sample_id, samplot_path, features['svtype'],
-                    features['contig'], features['start'], features['end'])
+                    features['contig'], features['start'], features['end'],
+                    svlen=features.get('svlen'))
 
     if not os.path.exists(report_path):
         logger.info(f"[igv-report] generating {variant_id}__{sample_id}")
         run_igv_report(app, report_path, features['contig'], features['start'],
-                       features['ref'], features['alt'], sample_id)
+                       features['ref'], features['alt'], sample_id,
+                       variant_id=variant_id, svtype=features['svtype'],
+                       end=features['end'], svlen=features.get('svlen'))
 
     # A breakend joins two loci. Rendering only the side the record is filed
     # under shows the annotator half the evidence, and for an inter-chromosomal
@@ -159,8 +250,13 @@ def generate_variant(variant_id, sample_id, features, vars_report_dir=None, app=
                         mate_contig, mate_position, mate_position + 1)
         if not os.path.exists(mate_report):
             logger.info(f"[igv-report] generating mate side of {variant_id}__{sample_id}")
+            # The record's own ALT names the join, so it is what belongs in the
+            # mate's VCF too — "<BND>" said only that this was a breakend, not
+            # which one, and igv.js had nothing to draw the connection from.
+            notation = features.get("variant_alt") or features.get("alt")
             run_igv_report(app, mate_report, mate_contig, mate_position,
-                           features['ref'], "<BND>", sample_id)
+                           features['ref'], notation, sample_id,
+                           variant_id=variant_id, svtype="BND", side="mate side")
 
 
 def ensure_variant(variant_id, sample_id, features, vars_report_dir, app):
@@ -229,44 +325,112 @@ def vcf_contigs(app):
     return []
 
 
-def write_vcf(chrom, pos, ref, alt, out="variant.vcf", contigs=()):
+_SYMBOLIC_ALT = {
+    "DEL": "Deletion", "DUP": "Duplication", "INS": "Insertion",
+    "INV": "Inversion", "CNV": "Copy number variant", "BND": "Breakend",
+}
+
+
+def write_vcf(chrom, pos, ref, alt, out="variant.vcf", contigs=(),
+              variant_id=".", svtype=None, end=None, svlen=None):
+    """One structural variant, as a VCF igv-reports can size a view from.
+
+    END matters more than it looks: without it a symbolic ALT is just a point,
+    so igv.js opens at POS with the default flanking and the far breakpoint of
+    anything larger than the window is simply not on screen. With it, a variant
+    longer than --maxlen opens in split view showing both ends.
+
+    Eight columns only. The old header declared a sample column named
+    reads_1_fastq — a leftover from someone's test pipeline — and then wrote no
+    genotype for it.
+    """
+    info = []
+    if svtype:
+        info.append(f"SVTYPE={svtype}")
+    if end is not None:
+        info.append(f"END={int(end)}")
+    if svlen is not None:
+        info.append(f"SVLEN={int(svlen)}")
+
     with open(out, "w") as f:
         f.write("##fileformat=VCFv4.2\n")
         for name, length in contigs:
             f.write(f"##contig=<ID={name},length={length}>\n")
-        f.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\treads_1_fastq\n")
-        f.write(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t90\tPASS\t.\t.\t.\n")
+        for symbol, description in _SYMBOLIC_ALT.items():
+            f.write(f'##ALT=<ID={symbol},Description="{description}">\n')
+        f.write('##INFO=<ID=SVTYPE,Number=1,Type=String,'
+                'Description="Type of structural variant">\n')
+        f.write('##INFO=<ID=END,Number=1,Type=Integer,'
+                'Description="End position of the variant">\n')
+        f.write('##INFO=<ID=SVLEN,Number=1,Type=Integer,'
+                'Description="Difference in length between REF and ALT">\n')
+        f.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+        f.write(f"{chrom}\t{pos}\t{variant_id}\t{ref}\t{alt}\t90\tPASS\t"
+                f"{';'.join(info) or '.'}\n")
 
-def run_igv_report(app, igv_report_path, chrom, start, ref, alt, variant_sample_name):
+
+def run_igv_report(app, igv_report_path, chrom, start, ref, alt, variant_sample_name,
+                   variant_id=None, svtype=None, end=None, svlen=None, side=None):
     IGVREPORT_BIN = app.config['IGVREPORT_BIN']
     BAM_DIR = app.config['BAM_DIR']
     REFGENE = app.config['REFGENE']
+    GENOME = app.config.get("GENOME", "hg19")
     # Unique per thread: a random 16-bit name collided often enough to matter once
     # several workers ran at the same time.
     tag = f"{os.getpid()}_{threading.get_ident()}"
-    vcf_file = f"{TEMP_DIR}/variant_{tag}.vcf"
-    os.makedirs(TEMP_DIR, exist_ok=True)
-    write_vcf(chrom, start, ref, alt, out=vcf_file, contigs=vcf_contigs(app))
+    # igv.js names the variant track after the file it was read from, so the
+    # file is named after the variant and the thread tag moves into a directory
+    # of its own — otherwise the track reads "manta_2065_48501_140704708246976".
+    scratch = os.path.join(TEMP_DIR, tag)
+    os.makedirs(scratch, exist_ok=True)
+    vcf_file = os.path.join(scratch, f"{variant_id or 'variant'}.vcf")
+    write_vcf(chrom, start, ref, alt, out=vcf_file, contigs=vcf_contigs(app),
+              variant_id=variant_id or ".", svtype=svtype, end=end, svlen=svlen)
     bam_file = f"{BAM_DIR}/{variant_sample_name}/{variant_sample_name}.bam"
     output_html = igv_report_path
     tmp_html = f"{output_html}.{tag}.tmp.html"
     logger.info("run_igv_report")
 
-    # The gene track is optional; igv-reports fails outright on a track path that
-    # does not exist, so leave it out rather than passing an empty string.
+    # A hosted genome id brings its own RefSeq track, so passing ours as well
+    # drew the same genes twice. It is only needed when there is no hosted
+    # genome to supply one. igv-reports fails outright on a track path that does
+    # not exist, so a missing file is dropped rather than passed as an empty
+    # string.
     tracks = [vcf_file, bam_file]
-    if REFGENE and os.path.exists(REFGENE):
-        tracks.append(REFGENE)
-    elif REFGENE:
-        logger.warning(f"REFGENE not found at {REFGENE}; rendering without genes")
+    if not GENOME:
+        if REFGENE and os.path.exists(REFGENE):
+            tracks.append(REFGENE)
+        elif REFGENE:
+            logger.warning(f"REFGENE not found at {REFGENE}; rendering without genes")
 
+    # Open on the same stretch samplot draws, so the two panels are comparable:
+    # --window is the context added around the variant, --flanking how much
+    # alignment data is embedded — twice the window, so zooming out shows reads
+    # rather than empty space.
+    _, _, window = samplot_extent(svtype, start, end if end is not None else start,
+                                  svlen)
+
+    title = " ".join(str(part) for part in
+                     (variant_id, svtype, side, "in", variant_sample_name) if part)
     cmd = [
         IGVREPORT_BIN, vcf_file,
-        "--genome", app.config.get("GENOME", "hg19"),
+        "--genome", GENOME,
         "--tracks", *tracks,
-        "--title", "Test",
+        "--flanking", str(2 * window),
+        "--window", str(window),
+        "--info-columns", "SVTYPE", "END", "SVLEN",
+        "--title", title,
         "--output", tmp_html
     ]
+
+    # Without this the report loads igv.js from a CDN and shows nothing at all
+    # on a machine with no route out.
+    template = app.config.get("IGV_TEMPLATE")
+    if template and os.path.exists(template):
+        cmd += ["--template", template]
+    elif template:
+        logger.warning(f"IGV_TEMPLATE not found at {template}; "
+                       "reports will load igv.js from the CDN")
 
     logger.info(" ".join(cmd))
     try:
@@ -281,4 +445,6 @@ def run_igv_report(app, igv_report_path, chrom, start, ref, alt, variant_sample_
         for path in (vcf_file, tmp_html):
             if os.path.exists(path):
                 os.remove(path)
+        if os.path.isdir(scratch) and not os.listdir(scratch):
+            os.rmdir(scratch)
 

@@ -1,16 +1,10 @@
-import csv
-import glob
 import logging
 import os
-import pickle
-import re
-import shutil
 import sys
-from datetime import datetime
-import threading
 
 import pandas as pd
-from flask import Flask, abort, redirect, render_template, request, send_file, session, url_for, Response
+from flask import (Flask, abort, redirect, render_template, request, send_file,
+                   session, url_for)
 
 # The repo root has to be importable before anything that reaches for svdata.
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -20,7 +14,8 @@ from admin import admin as admin_blueprint  # noqa: E402
 from config import DevelopmentConfig  # noqa: E402
 from svdata import VariantDataset, get_logger  # noqa: E402
 from utils import (  # noqa: E402
-    available_samples, ensure_variant, mate_locus, prefetch_batch, report_paths,
+    describe_alt, ensure_variant, for_display, mate_locus, prefetch_batch,
+    report_paths,
 )
 
 logger = get_logger()
@@ -28,9 +23,6 @@ logger.setLevel(logging.INFO)
 
 app = Flask(__name__)
 app.config.from_object(DevelopmentConfig)
-FIELDNAMES = ["user_id", "variant_id", "sample_id", "choice", "timestamp"]
-TEMP_DIR = app.config['TEMP_DIR']
-KEEP_COLS = app.config['KEEP_COLS']
 
 # Everything hangs off the plan for the current period: the variants to annotate,
 # the dataset they came from, the images generated for them ahead of time, and
@@ -40,23 +32,19 @@ PLAN_DIR = os.path.realpath(os.path.join(app.config['PLAN_ROOT'], "current"))
 PLAN_ID = os.path.basename(PLAN_DIR)
 PLAN_PATH = os.path.join(PLAN_DIR, "plan.csv")
 VARS_REPORT_DIR = os.path.join(PLAN_DIR, "reports")
-WORK_DIR = os.path.join(PLAN_DIR, "annotations")
-ARCHIVE_DIR = os.path.join(PLAN_DIR, "archive")
 
 if not os.path.exists(PLAN_PATH):
     raise SystemExit(
         f"no plan at {PLAN_PATH} — run scripts/build_plan.py and scripts/pregenerate.py"
     )
 
-os.makedirs(TEMP_DIR, exist_ok=True)
 os.makedirs(f"{VARS_REPORT_DIR}/igv", exist_ok=True)
 os.makedirs(f"{VARS_REPORT_DIR}/samplot", exist_ok=True)
-os.makedirs(WORK_DIR, exist_ok=True)
-os.makedirs(ARCHIVE_DIR, exist_ok=True)
 
 app.register_blueprint(admin_blueprint)
+# Breakend notation is unreadable at a glance wherever it is shown.
+app.jinja_env.filters["alt_label"] = describe_alt
 
-BAM_SAMPLES = available_samples(app.config['BAM_DIR'])
 store.configure(app.config['ANNOTATION_DB'])
 logger.info(f"annotations stored in {store.path()}")
 
@@ -135,9 +123,6 @@ def index():
             session["user_id"] = user_id
         store.upsert_user(user_id, typed)
 
-        os.makedirs(f"{WORK_DIR}/{user_id}", exist_ok=True)
-        # Answers live in the database; this directory only holds per-plan scratch.
-
         return redirect(url_for("start_batch"))
 
     return render_template("index.html")
@@ -155,10 +140,6 @@ def start_batch():
         return redirect(url_for("index"))
 
     user_id = session["user_id"]
-    # A session outlives both a restart and a change of plan, so this may be the
-    # first time this user is seen under the current plan.
-    os.makedirs(os.path.join(WORK_DIR, user_id), exist_ok=True)
-
     position = first_unanswered(user_id)
     if position is None:
         return render_template("no_data.html",
@@ -250,26 +231,6 @@ def resume():
 def page_not_found(e):
     return redirect(url_for("index"))
 
-def for_display(df):
-    """Round and flatten a frame so the table reads at a glance."""
-    out = df.copy()
-    if "is_random" in out:
-        # Which sampling layer the row came from; must be readable, and must not
-        # be flattened by the generic boolean pass below.
-        out["is_random"] = out["is_random"].map(
-            lambda v: "random" if bool(v) else "quota")
-    for column in out.columns:
-        if pd.api.types.is_bool_dtype(out[column]):
-            out[column] = out[column].map({True: "yes", False: ""})
-        elif pd.api.types.is_float_dtype(out[column]):
-            # Callers are 0/1 flags; only dhfc carries meaningful decimals.
-            out[column] = out[column].map(
-                lambda v: "" if pd.isna(v) else
-                (f"{v:.0f}" if float(v).is_integer() else f"{v:.3f}")
-            )
-    return out.fillna("")
-
-
 # Evidence tells an annotator which samples carry the variant, which is the very
 # thing they are being asked to judge. The blinded view drops it; the full view
 # stays reachable by URL for whoever is checking the data.
@@ -326,170 +287,8 @@ def _plan_table(user_id, blind):
                            rows=list(df.itertuples(index=False, name=None)),
                            annotated=annotated)
 
-def find_variant_work_pairs(user_id):
-    """{timestamp: (variant_pkl_path, work_csv_path)}"""
-    variant_dir = os.path.join(ARCHIVE_DIR, user_id)   
-    work_dir    = os.path.join(ARCHIVE_DIR, user_id)
-
-    pairs = {}
-
-    for pkl_path in glob.glob(os.path.join(variant_dir, "variants_*.pkl")):
-        fname = os.path.basename(pkl_path)
-        m = re.match(r"variants_(.+)\.pkl$", fname)
-        if not m:
-            continue
-        ts = m.group(1)  # ex 2025-12-27T23-59-01 or 20251227_235901
-
-        csv_path = os.path.join(work_dir, f"work_{ts}.csv")
-        if os.path.exists(csv_path):
-            pairs[ts] = (pkl_path, csv_path)
-
-    return pairs
-
-@app.route("/archive/<user_id>")
-def show_archive(user_id):
-
-    # # magic account cuba shows all users
-    # if user_id == "cuba":
-    #     user_list = [
-    #         d for d in os.listdir(ARCHIVE_DIR)
-    #         if os.path.isdir(os.path.join(ARCHIVE_DIR, d))
-    #     ]
-    # else:
-    #     user_list = [user_id]
-
-    # all_user_df = []
-
-    # for user in user_list:
-    #     pairs = find_variant_work_pairs(user)
-    #     if not pairs:
-    #         continue  
-
-    #     all_batches = []
-
-    #     for ts, (pkl_path, work_path) in pairs.items():
-    #         df = pd.read_pickle(pkl_path).reset_index(drop=True)
-    #         df_work = pd.read_csv(work_path)
-
-    #         merged = df.merge(
-    #             df_work[["variant_id", "sample_id", "choice"]],
-    #             left_on=["id", "SampleName"],
-    #             right_on=["variant_id", "sample_id"],
-    #             how="inner"
-    #         )
-
-    #         merged["choice"] = merged["choice"].fillna("")
-    #         merged["batch_ts"] = ts
-    #         merged["user_id"] = user  
-
-    #         print(merged)
-
-    #         all_batches.append(merged)
-
-    #     if all_batches:
-    #         user_df = pd.concat(all_batches, ignore_index=True)
-
-    #         user_df = user_df.sort_values("batch_ts").drop_duplicates(
-    #             subset=["id", "SampleName"],
-    #             keep="last"
-    #         )
-
-    #         all_user_df.append(user_df)
-
-    # if not all_user_df:
-    #     return render_template("no_data.html")
-
-    # # merge all batches
-    # big_df = pd.concat(all_user_df, ignore_index=True)
-    # keep_cols = KEEP_COLS + ["choice", "batch_ts"]
-    # big_df = big_df[keep_cols].fillna("")
-
-    big_df = get_archive_df(user_id)
-
-    # prepare for rendering
-    header = list(big_df.columns)
-    rows = list(big_df.itertuples(index=False, name=None))
-
-    return render_template("view.html",
-                           title=f"Archive - {user_id}",
-                           user_id=user_id,
-                           header=header,
-                           rows=rows)
-
-
-
-def get_archive_df(user_id):
-    # magic account cuba shows all users
-    if user_id == "cuba":
-        user_list = [
-            d for d in os.listdir(ARCHIVE_DIR)
-            if os.path.isdir(os.path.join(ARCHIVE_DIR, d))
-        ]
-    else:
-        user_list = [user_id]
-
-    all_user_df = []
-
-    for user in user_list:
-        pairs = find_variant_work_pairs(user)
-        if not pairs:
-            continue  
-
-        all_batches = []
-
-        for ts, (pkl_path, work_path) in pairs.items():
-            df = pd.read_pickle(pkl_path).reset_index(drop=True)
-            df_work = pd.read_csv(work_path)
-
-            merged = df.merge(
-                df_work[["variant_id", "sample_id", "choice"]],
-                left_on=["id", "SampleName"],
-                right_on=["variant_id", "sample_id"],
-                how="inner"
-            )
-
-            merged["choice"] = merged["choice"].fillna("")
-            merged["batch_ts"] = ts
-            merged["user_id"] = user
-
-            all_batches.append(merged)
-
-        if all_batches:
-            user_df = pd.concat(all_batches, ignore_index=True)
-            user_df = user_df.sort_values("batch_ts").drop_duplicates(
-                subset=["id", "SampleName"],
-                keep="last"
-            )
-            all_user_df.append(user_df)
-
-    if not all_user_df:
-        return None
-
-    # merge all batches
-    big_df = pd.concat(all_user_df, ignore_index=True)
-    keep_cols = ["user_id"] + KEEP_COLS + ["choice", "batch_ts"]
-    big_df = big_df[keep_cols].fillna("")
-
-    return big_df
-
-
-@app.route("/archive/<user_id>/download")
-def download_archive(user_id):
-    big_df = get_archive_df(user_id)
-    if big_df is None:
-        return render_template("no_data.html")
-
-    csv_data = big_df.to_csv(index=False)
-
-    return Response(
-        csv_data,
-        mimetype="text/csv",
-        headers={
-            "Content-Disposition": f'attachment; filename="archive_{user_id}.csv"'
-        },
-    )
-
 if __name__ == "__main__":
-    print("Flask Start")
-    app.run(debug=True)
+    # Off unless asked for: the debugger offers a shell to anyone who can reach
+    # a traceback. Use `gunicorn wsgi:application` to serve this for real.
+    app.run(debug=os.environ.get("SV_DEBUG") == "1")
 

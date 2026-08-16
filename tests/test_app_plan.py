@@ -177,15 +177,16 @@ def main():
         row = plan.iloc[index]
         page = s.get(f"{B}/validate/{index}").text
         # plan.csv's `alt` is the carrier flag; the breakend notation is a
-        # feature of the variant and only appears on the page.
+        # feature of the variant and only appears on the page — and it is shown
+        # in words rather than as N]22:43498995].
         alt = field(page, "ALT")
-        mate = re.search(r"[\[\]]([^\[\]:]+):(\d+)[\[\]]", str(alt))
+        mate = re.search(r"[→←]\s*([^\s:]+):([\d,]+)", str(alt))
         cid = f"{row.variant_id}__{row.sample_id}"
 
-        chk("I14", "BND 的 ALT 帶有可解析的另一端", mate is not None, str(alt))
+        chk("I14", "BND 的 ALT 以可讀方式寫出另一端", mate is not None, str(alt))
         chk("I15", "畫面同時列出兩側座標",
             f"{row.contig}:{row.start}" in page
-            and (not mate or f"{mate.group(1)}:{mate.group(2)}" in page))
+            and (not mate or f"{mate.group(1)}:{mate.group(2).replace(',', '')}" in page))
         chk("I16", "兩張 samplot、兩份報告",
             page.count('class="samplot-img"') == 2
             and page.count('class="igv-frame"') == 2,

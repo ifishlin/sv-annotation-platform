@@ -14,7 +14,7 @@
       <div class="table-responsive">
         <table class="table table-sm tight mb-0">
           <thead class="table-light">
-            <tr><th>Plan</th><th class="num">Rows</th><th>First</th><th>Last</th></tr>
+            <tr><th>Plan</th><th class="num">Rows</th><th>First</th><th>Last</th><th></th></tr>
           </thead>
           <tbody>
             {% for t in totals %}
@@ -23,9 +23,11 @@
                 <td class="num">{{ t.answers }}</td>
                 <td class="text-body-secondary">{{ t.started }}</td>
                 <td class="text-body-secondary">{{ t.finished }}</td>
+                <td><a class="btn btn-sm btn-outline-secondary py-0"
+                       href="{{ url_for('admin.plan_annotations', plan_id=t.plan_id, user=user.user_id) }}">Answers</a></td>
               </tr>
             {% else %}
-              <tr><td colspan="4" class="text-body-secondary">Nothing yet.</td></tr>
+              <tr><td colspan="5" class="text-body-secondary">Nothing yet.</td></tr>
             {% endfor %}
           </tbody>
         </table>

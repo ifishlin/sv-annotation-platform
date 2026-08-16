@@ -1,0 +1,43 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+
+<div class="d-flex align-items-center flex-wrap gap-3 mb-3">
+  <div>
+    <h1 class="h5 fw-semibold mb-0">Annotations</h1>
+    <div class="text-body-secondary small">
+      plan <a href="{{ url_for('admin.plan_detail', plan_id=plan_id) }}">{{ plan_id }}</a>
+      {% if user_id %}
+        · {{ user_id }} · {{ annotated }} of {{ rows|length }} rows answered
+      {% else %}
+        · {{ rows|length }} rows · choose an annotator to see their answers
+      {% endif %}
+    </div>
+  </div>
+
+  {# Switching annotator is the thing this page is used for, so it is a control
+     rather than a link back to a list. #}
+  <form class="ms-auto d-flex align-items-center gap-2" method="get">
+    <label class="form-label small mb-0 text-body-secondary">Annotator</label>
+    <select class="form-select form-select-sm" name="user" style="width: auto"
+            onchange="this.form.submit()">
+      <option value="">— none —</option>
+      {% for u in users %}
+        <option value="{{ u }}" {{ 'selected' if u == user_id }}>{{ u }}</option>
+      {% endfor %}
+    </select>
+    <noscript><button class="btn btn-sm btn-outline-secondary">Show</button></noscript>
+  </form>
+</div>
+
+{% if user_id and not annotated %}
+  <div class="alert alert-secondary py-2 small">
+    {{ user_id }} has no answers recorded against this plan.
+  </div>
+{% endif %}
+
+{# Unblinded, unlike the annotator's own progress page: an organiser checking
+   the work needs to see the evidence each answer was made against. #}
+{% set clickable = false %}
+{% include "_grid.html" %}
+
+{% endblock %}

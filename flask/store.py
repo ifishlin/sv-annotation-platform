@@ -170,52 +170,6 @@ def purge_user(user_id):
     return cursor.rowcount
 
 
-def migrate_user_case():
-    """Fold pre-existing mixed-case ids into their lowercase form.
-
-    Where both spellings answered the same row, the later answer wins — the same
-    rule a single annotator changing their mind would get.
-    """
-    with connection() as conn:
-        rows = [dict(r) for r in conn.execute("SELECT * FROM annotations")]
-        moved = merged = 0
-        for row in rows:
-            key = normalise_user(row["user_id"])
-            if key == row["user_id"]:
-                continue
-            existing = conn.execute(
-                """SELECT updated_at FROM annotations
-                   WHERE plan_id=? AND user_id=? AND variant_id=? AND sample_id=?""",
-                (row["plan_id"], key, row["variant_id"], row["sample_id"]),
-            ).fetchone()
-            if existing and existing["updated_at"] >= row["updated_at"]:
-                conn.execute(
-                    """DELETE FROM annotations
-                       WHERE plan_id=? AND user_id=? AND variant_id=? AND sample_id=?""",
-                    (row["plan_id"], row["user_id"], row["variant_id"], row["sample_id"]))
-                merged += 1
-                continue
-            if existing:
-                conn.execute(
-                    """DELETE FROM annotations
-                       WHERE plan_id=? AND user_id=? AND variant_id=? AND sample_id=?""",
-                    (row["plan_id"], key, row["variant_id"], row["sample_id"]))
-                merged += 1
-            conn.execute(
-                """UPDATE annotations SET user_id=?
-                   WHERE plan_id=? AND user_id=? AND variant_id=? AND sample_id=?""",
-                (key, row["plan_id"], row["user_id"], row["variant_id"], row["sample_id"]))
-            moved += 1
-
-        for user in {normalise_user(r["user_id"]) for r in rows}:
-            conn.execute(
-                """INSERT INTO users (user_id, display_name, status, created_at)
-                   VALUES (?, ?, 'active', ?) ON CONFLICT (user_id) DO NOTHING""",
-                (user, user, _now()))
-    logger.info(f"user ids normalised: {moved} rows moved, {merged} duplicates merged")
-    return {"moved": moved, "merged": merged}
-
-
 def record(plan_id, user_id, variant_id, sample_id, choice):
     """Store one answer, replacing this annotator's previous one for the row."""
     for name, value in (("plan_id", plan_id), ("user_id", user_id),
@@ -287,15 +241,6 @@ def all_answers(plan_id=None, user_id=None):
         return [dict(r) for r in conn.execute(query, params).fetchall()]
 
 
-def users_in(plan_id):
-    with connection() as conn:
-        rows = conn.execute(
-            "SELECT DISTINCT user_id FROM annotations WHERE plan_id = ? ORDER BY user_id",
-            (plan_id,),
-        ).fetchall()
-    return [r["user_id"] for r in rows]
-
-
 def forget(plan_id, user_id):
     """Drop one annotator's answers for one plan. For resets and tests."""
     with connection() as conn:
@@ -303,6 +248,13 @@ def forget(plan_id, user_id):
             "DELETE FROM annotations WHERE plan_id = ? AND user_id = ?",
             (plan_id, user_id),
         )
+    return cursor.rowcount
+
+
+def forget_plan(plan_id):
+    """Delete every answer recorded against one plan."""
+    with connection() as conn:
+        cursor = conn.execute("DELETE FROM annotations WHERE plan_id = ?", (plan_id,))
     return cursor.rowcount
 
 

@@ -52,7 +52,7 @@
               <tr><th>End</th><td>{{ features.end }}</td></tr>
               <tr><th>SV Length</th><td>{{ features.svlen }}</td></tr>
               <tr><th>REF</th><td>{{ features.ref }}</td></tr>
-              <tr><th>ALT</th><td>{{ features.alt }}</td></tr>
+              <tr><th>ALT</th><td>{{ features.alt | alt_label }}</td></tr>
               <tr><th>Algorithms</th><td>{{ features.algorithms|join(', ') }}</td></tr>
               <tr><th>AC / AN</th><td>{{ features.ac }} / {{ features.an }}</td></tr>
             </tbody>

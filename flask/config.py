@@ -11,13 +11,31 @@ code runs against the bundled demo data or against a real callset:
 """
 
 import os
+import shutil
 
 BASE_DIR = os.path.dirname(__file__)
 REPO_DIR = os.path.abspath(os.path.join(BASE_DIR, os.pardir))
+UV_TOOL_BIN = os.path.expanduser("~/.local/bin")
 
 
 def _path(env_var, *default_parts):
     return os.path.abspath(os.environ.get(env_var, os.path.join(*default_parts)))
+
+
+def _tool(name, env_var):
+    """Where to find samplot or create_report.
+
+    Neither can be imported: samplot needs numpy<2 and an older matplotlib, so
+    each gets an environment of its own and is run as a subprocess.
+    `uv tool install` puts them in ~/.local/bin, which is preferred over a bare
+    PATH lookup because a conda base environment can shadow them with a copy
+    that no longer runs. Set the environment variable to override.
+    """
+    return (os.environ.get(env_var)
+            or (os.path.join(UV_TOOL_BIN, name)
+                if os.access(os.path.join(UV_TOOL_BIN, name), os.X_OK) else None)
+            or shutil.which(name)
+            or name)
 
 
 class Config:
@@ -32,15 +50,24 @@ class Config:
     BAM_DIR = _path("SV_BAM_DIR", DATA_DIR, "bam")
 
     # ── External tools ───────────────────────────────────────────────────────
-    # Looked up on PATH unless pointed somewhere specific.
-    SAMPLOT_BIN = os.environ.get("SV_SAMPLOT_BIN", "samplot")
-    IGVREPORT_BIN = os.environ.get("SV_IGVREPORT_BIN", "create_report")
+    SAMPLOT_BIN = _tool("samplot", "SV_SAMPLOT_BIN")
+    IGVREPORT_BIN = _tool("create_report", "SV_IGVREPORT_BIN")
     # igv.js genome id. Must match the build the callset was called against:
     # gene positions differ by megabases between hg19 and hg38.
     GENOME = os.environ.get("SV_GENOME", "hg19")
-    # Optional gene track (UCSC refGene, bgzipped and tabix indexed). Reports are
-    # generated without a gene track when this is unset.
+    # Optional gene track for igv-reports (UCSC refGene, bgzipped and tabix
+    # indexed). Only used when GENOME is unset: a hosted genome id brings its own
+    # RefSeq track, which igv-reports embeds, so passing this as well draws the
+    # same genes twice.
     REFGENE = os.environ.get("SV_REFGENE", "")
+    # Gene models for samplot's transcript track — a different format, built by
+    # scripts/make_samplot_gff3.py. See annotations/README.md.
+    TRANSCRIPTS = _path("SV_TRANSCRIPTS", REPO_DIR, "annotations",
+                        "samplot.grch37.gff3.gz")
+    # igv-reports' own template loads igv.js from a CDN, which is the one thing
+    # in a finished report that still needs the internet — everything else is
+    # embedded. Ours points at flask/static/igv.min.js instead.
+    IGV_TEMPLATE = os.path.join(BASE_DIR, "igv_template.html")
 
     # ── Annotation plan ──────────────────────────────────────────────────────
     # A plan fixes which (variant, sample) pairs everyone annotates for the next
@@ -65,11 +92,13 @@ class Config:
 
     # ── Rendering ────────────────────────────────────────────────────────────
     MAX_THREADS = int(os.environ.get("SV_MAX_THREADS", 4))
-    FLANKING_SIZE = 1000  # bp of context samplot draws either side
-    TEMP_DIR = _path("SV_TEMP_DIR", REPO_DIR, "temp")
-
-    KEEP_COLS = ["id", "SampleName", "cue", "manta", "sr", "ref", "pe",
-                 "smoove", "delly", "is_phased", "dhfc", "alt"]
+    # How far an insert size must sit from the mean before samplot draws the
+    # pair. The default of 4 stdevs shows almost nothing for insertions, whose
+    # signal is a handful of shortened pairs and split reads.
+    SAMPLOT_Z = int(os.environ.get("SV_SAMPLOT_Z", 2))
+    # Overridden per plan by pregenerate.py; the app derives it from the plan
+    # being served.
+    VARS_REPORT_DIR = "variant_reports"
 
 
 class ProductionConfig(Config):

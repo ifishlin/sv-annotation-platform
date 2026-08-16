@@ -1,0 +1,35 @@
+[project]
+name = "sv-annotation-platform"
+version = "0.1.0"
+description = "Collect expert genotype calls on structural variants"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "flask>=3.1.2",
+    "h5py>=3.13.0",
+    "numpy>=2.2.4",
+    "pandas>=2.2.3",
+    "tables>=3.10.2",  # pandas reads and writes the callset through it
+]
+
+[dependency-groups]
+serve = [
+    "gunicorn>=23.0.0",  # one worker; see wsgi.py
+]
+test = [
+    "requests>=2.32.0",  # the app suites drive it over HTTP
+    "scipy>=1.15.2",     # chi-square, for the sampling checks
+]
+demo = [
+    "pysam>=0.23.0",  # scripts/make_demo_data.py writes BAMs with it
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+extend-select = ["I", "PL"]

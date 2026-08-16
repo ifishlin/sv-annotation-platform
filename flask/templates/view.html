@@ -20,58 +20,6 @@
 </script>
 {% endblock %}
 
-{# Columns fall into three families; grouping them stops 20 look-alike numeric
-   columns from reading as one undifferentiated wall. #}
-{% set variant_cols = ["variant_id", "sample_id", "svtype", "is_random",
-                       "family_id", "contig", "start", "end", "svlen"] %}
-{% set evidence_cols = ["ref", "alt", "is_phased", "pe", "sr", "dhfc",
-                        "cue", "manta", "delly", "smoove"] %}
-{% set answer_cols = ["choice", "timestamp", "user_id", "batch_ts", "plan_id"] %}
-{% set numeric_cols = ["start", "end", "svlen", "ref", "alt", "pe", "sr", "dhfc",
-                       "cue", "manta", "delly", "smoove", "ac", "an"] %}
-
-{% macro group_of(col) -%}
-  {%- if col in variant_cols -%}variant
-  {%- elif col in evidence_cols -%}evidence
-  {%- elif col in answer_cols -%}answer
-  {%- else -%}other{%- endif -%}
-{%- endmacro %}
-
-{% block head %}
-<style>
-  .grid-wrap { max-height: calc(100vh - 132px); overflow: auto; }
-  .grid { font-size: .82rem; border-collapse: separate; border-spacing: 0; }
-  .grid th, .grid td { padding: .3rem .55rem; white-space: nowrap;
-                       border-bottom: 1px solid #eceef1; }
-  .grid thead th { position: sticky; background: #fff; z-index: 3;
-                   border-bottom: 1px solid #dee2e6; }
-  .grid thead tr:first-child th { top: 0; text-align: center; font-size: .7rem;
-                                  letter-spacing: .06em; text-transform: uppercase; }
-  .grid thead tr:last-child th { top: 26px; font-weight: 600; }
-  /* Row number and variant id stay put while the evidence columns scroll. */
-  .grid .stick-0 { position: sticky; left: 0; z-index: 2; background: #fff;
-                   color: #adb5bd; text-align: right; }
-  .grid .stick-1 { position: sticky; left: 46px; z-index: 2; background: #fff;
-                   font-weight: 600; }
-  .grid thead .stick-0, .grid thead .stick-1 { z-index: 4; }
-  /* One shade per variant, so its rows read as a block. The sticky columns
-     carry their own background and have to be shaded with them. */
-  .grid tbody tr.band-0 td, .grid tbody tr.band-0 .stick-0,
-  .grid tbody tr.band-0 .stick-1 { background: #fff; }
-  .grid tbody tr.band-1 td, .grid tbody tr.band-1 .stick-0,
-  .grid tbody tr.band-1 .stick-1 { background: #f4f6f9; }
-  .grid tbody tr[data-row] { cursor: pointer; }
-  .grid tbody tr:hover td, .grid tbody tr:hover .stick-0,
-  .grid tbody tr:hover .stick-1 { background: #e8f0ff; }
-  .grid .num { text-align: right; font-variant-numeric: tabular-nums; }
-  .grid .g-variant  { background: #fbfcfe; }
-  .grid .g-evidence { background: #fffdf7; }
-  .grid .g-answer   { background: #f7fdf9; }
-  .grid td.zero { color: #ccd0d5; }
-  .grid .sep-left { border-left: 1px solid #dee2e6; }
-</style>
-{% endblock %}
-
 {% block body %}
 <nav class="navbar navbar-expand bg-white border-bottom py-2">
   <div class="container-fluid px-3">
@@ -89,62 +37,6 @@
   </div>
 </nav>
 
-{% if header and rows %}
-  <div class="grid-wrap">
-    <table class="table table-sm grid mb-0">
-      <thead>
-        <tr>
-          <th class="stick-0"></th>
-          {% set ns = namespace(prev="") %}
-          {% for col in header %}
-            {% set g = group_of(col) | trim %}
-            {% if g != ns.prev %}
-              {% set span = header | select("in", variant_cols if g == "variant"
-                    else (evidence_cols if g == "evidence"
-                    else (answer_cols if g == "answer" else []))) | list | length %}
-              <th colspan="{{ span if span else 1 }}"
-                  class="g-{{ g }} text-body-secondary sep-left">{{ g }}</th>
-              {% set ns.prev = g %}
-            {% endif %}
-          {% endfor %}
-        </tr>
-        <tr>
-          <th class="stick-0">#</th>
-          {% for col in header %}
-            {% set g = group_of(col) | trim %}
-            <th class="g-{{ g }} {{ 'num' if col in numeric_cols }}
-                       {{ 'stick-1' if loop.index0 == 0 }}">{{ col }}</th>
-          {% endfor %}
-        </tr>
-      </thead>
-      <tbody>
-        {% for row in rows %}
-          <tr class="band-{{ bands[loop.index0] if bands else 0 }}"
-              {% if bands %}data-row="{{ loop.index0 }}"{% endif %}>
-            <td class="stick-0">{{ loop.index }}</td>
-            {% for cell in row %}
-              {% set col = header[loop.index0] %}
-              {% set g = group_of(col) | trim %}
-              {% if col == 'choice' and cell %}
-                <td><span class="badge text-bg-success">{{ cell }}</span></td>
-              {% elif col == 'svtype' %}
-                <td><span class="badge text-bg-secondary">{{ cell }}</span></td>
-              {% elif col == 'is_random' %}
-                <td class="text-body-secondary">{{ cell }}</td>
-              {% else %}
-                <td class="{{ 'num' if col in numeric_cols }}
-                           {{ 'stick-1' if loop.index0 == 0 }}
-                           {{ 'zero' if g == 'evidence' and cell in ['0', 0, ''] }}">{{ cell }}</td>
-              {% endif %}
-            {% endfor %}
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-{% else %}
-  <div class="container-fluid px-3 py-3">
-    <div class="alert alert-secondary mb-0">No data.</div>
-  </div>
-{% endif %}
+{% set clickable = true %}
+{% include "_grid.html" %}
 {% endblock %}
