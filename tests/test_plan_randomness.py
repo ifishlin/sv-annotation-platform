@@ -7,6 +7,7 @@ being favoured run after run.
 """
 
 import argparse
+import random
 import shutil
 import sys
 from collections import Counter
@@ -39,7 +40,17 @@ def main():
     parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--size", type=int, default=30)
     parser.add_argument("--work", default=str(ROOT / "tests" / ".work" / "plan_randomness"))
+    # Drawn fresh every run by default — the two real bugs this suite has caught
+    # both appeared in about one variant in three hundred, and a fixed seed would
+    # have looked at the same three hundred for ever. The seed used is printed so
+    # a failure can be replayed exactly: rerun with --seed <n>.
+    parser.add_argument("--seed", type=int, default=None)
     opts = parser.parse_args()
+
+    seed = opts.seed if opts.seed is not None else random.randrange(2**31)
+    random.seed(seed)
+    np.random.seed(seed)
+    print(f"seed {seed}  (rerun with --seed {seed} to reproduce)\n", flush=True)
 
     M, CARRIERS, MIN_RARE = 4, 3, 3
     work = Path(opts.work)
@@ -55,6 +66,7 @@ def main():
                  "--carriers-per-variant", str(CARRIERS),
                  "--min-per-rare", str(MIN_RARE),
                  "--exclude-previous", "0", "--no-subset",
+                 "--seed", str(seed + run),
                  "--date", "2026-08-03"])
         plans.append(bp.read_plan(bp.previous_plans(root)[-1] / bp.PLAN_FILE))
     print(f"produced {len(plans)} plans\n", flush=True)
@@ -135,8 +147,12 @@ def main():
         expected_each = n_rnd / len(features)
         chi2 = float(((observed - expected_each) ** 2 / expected_each).sum())
         pval = float(stats.chi2.sf(chi2, df=len(features) - 1))
-        chk("N10", "隨機層的變異抽取次數符合均勻分布 (chi-square)", pval > 0.01,
-            f"p={pval:.3f}, 每變異平均被抽 {expected_each:.2f} 次")
+        # p > 0.001, not the conventional 0.01: a fair sampler fails a 0.01 test
+        # once in a hundred runs by construction, and a suite that cries wolf on
+        # a schedule teaches people to ignore it. Real bias in a draw this size
+        # drives p orders of magnitude below either threshold.
+        chk("N10", "隨機層的變異抽取次數符合均勻分布 (chi-square)", pval > 0.001,
+            f"p={pval:.4f}, 每變異平均被抽 {expected_each:.2f} 次")
 
         # The unbiased layer must mirror the source svtype mix.
         exp_mix = features.svtype.value_counts(normalize=True)

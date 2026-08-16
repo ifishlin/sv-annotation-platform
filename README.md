@@ -138,12 +138,22 @@ data/           synthetic callset and alignments
 ## Tests
 
 ```bash
-uv run tests/test_store.py            # 45  schema, upserts, concurrency, migration
-uv run tests/test_build_plan.py       # 45  sampling, subsetting, scheduling
-uv run tests/test_plan_randomness.py  # 15  ten plans, checked for bias
-uv run tests/test_app_plan.py         # 41  the app, over HTTP
-uv run tests/test_admin.py            # 57  access, plans, users, agreement, export
+./scripts/run_tests.sh              # all five suites
+./scripts/run_tests.sh test_admin   # one of them
 ```
+
+| Suite | | |
+|---|---|---|
+| `test_store` | 45 | schema, upserts, concurrency, migration |
+| `test_build_plan` | 45 | sampling, subsetting, scheduling |
+| `test_plan_randomness` | 15 | ten plans, checked for bias |
+| `test_app_plan` | 41 | the app, over HTTP |
+| `test_admin` | 57 | access, plans, users, agreement, export |
+
+Two of them drive the site over HTTP, and the answers they submit are written by
+whichever server they reach — so the script starts one with a database of its
+own and deletes it afterwards. Run against the server actually in use, they
+leave three test accounts sitting in `annotations.db` next to the annotators.
 
 The randomness suite is the interesting one: it draws ten plans and checks the
 uniform layer against the source distribution with a chi-square, confirms

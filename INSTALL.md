@@ -112,7 +112,16 @@ uv run scripts/pregenerate.py      # render every image, then activate the plan
 `pregenerate.py` refuses to activate a plan whose images are incomplete, so a
 half-rendered plan is never put in front of an annotator.
 
-## 6. Serving it
+## 6. Running the tests
+
+```bash
+./scripts/run_tests.sh
+```
+
+It starts a server with a database of its own, runs all five suites against it,
+and deletes it afterwards, so collected answers are never touched.
+
+## 7. Serving it
 
 ```bash
 SV_ADMIN_TOKEN=choose-something \

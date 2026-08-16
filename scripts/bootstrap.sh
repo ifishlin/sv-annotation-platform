@@ -104,5 +104,8 @@ else
         uv run gunicorn --workers 1 --timeout 300 --bind 127.0.0.1:8000 wsgi:application
 
     deploy/sv-annotation.service does that as a systemd unit.
+
+    Check nothing is broken with ./scripts/run_tests.sh — it runs against a
+    server and a database of its own, so it never touches collected answers.
 EOF
 fi
