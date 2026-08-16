@@ -296,7 +296,11 @@ def main():
             set(one_plan.plan_id.unique()) == {plan_id} and
             len(one_plan) == len(store.all_answers(plan_id=plan_id)))
 
-    who = store.all_users()[0]["user_id"]
+    # Someone who actually has answers: all_users() is ordered by id, and its
+    # first entry is the probe account whose annotations C15 has just deleted,
+    # so filtering by it returns an empty file and proves nothing.
+    with_answers = {row["user_id"] for row in store.all_answers()}
+    who = sorted(with_answers)[0] if with_answers else store.all_users()[0]["user_id"]
     one_user = pd.read_csv(io.StringIO(
         s.get(f"{B}/admin/export.csv?user={who}").text))
     chk("G43", "依使用者篩選正確",
