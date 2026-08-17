@@ -31,7 +31,10 @@ from build_plan import (  # noqa: E402
 from config import Config  # noqa: E402
 from svdata import get_logger  # noqa: E402
 from svdata import VariantDataset  # noqa: E402
-from utils import expected_outputs, generate_variant  # noqa: E402
+from utils import (  # noqa: E402
+    expected_outputs, generate_variant, infer_mate_locus, load_mate_loci,
+    mate_key, mate_locus, samplot_extent, save_mate_loci,
+)
 
 logger = get_logger()
 logger.setLevel(logging.INFO)
@@ -51,12 +54,78 @@ def make_app(plan_dir, vds):
     return SimpleNamespace(config=config, vds=vds)
 
 
+
+def decide_mate_loci(plan, vds, app, reports):
+    """Work out, once per variant, where its far breakpoint is.
+
+    Callers often describe an event by one end: cue writes an inversion as a
+    single base and says nothing about where it finishes, and drawn from that
+    alone the plot is a window of ordinary coverage, because every pair that
+    evidences the event has its other read far outside it. The alignments know,
+    and this asks them.
+
+    It asks about the variant, not about each sample, and every sample of that
+    variant is then drawn the same way. Deciding per sample framed carriers in
+    split view and everybody else in a single window, which told the annotator
+    the answer before they had looked at anything.
+
+    Every sample of the variant is pooled into the one search, so the answer
+    cannot depend on which was asked first and does not need any one of them to
+    carry enough reads alone. Nothing here consults the genotype: the carriers
+    are where the evidence is, and pooling finds it without having to know which
+    they are.
+    """
+    loci = load_mate_loci(reports)
+    for variant_id, rows in plan.groupby("variant_id", sort=False):
+        features = vds.features_df.loc[variant_id]
+        key = mate_key(features)
+        if key in loci:
+            continue
+
+        start, end = int(features["start"]), int(features["end"])
+        _, _, window = samplot_extent(features.get("svtype"), start, end,
+                                      features.get("svlen"))
+        if mate_locus(features) or end - start > 2 * window:
+            loci[key] = None            # the record says where the far end is
+            continue
+
+        if str(features.get("svtype", "")) == "INS":
+            # An insertion has one breakpoint. What was inserted is not in the
+            # reference at that position, so there is no far end to find — and
+            # looking anyway finds one: inserted sequence is often a transposon,
+            # whose reads map to its relatives elsewhere in the genome. One
+            # insertion here pointed at chromosome 7, which is where that
+            # sequence lives, not where this variant ends.
+            loci[key] = None
+            continue
+
+        bams = [f"{app.config['BAM_DIR']}/{row.sample_id}/{row.sample_id}.bam"
+                for row in rows.itertuples()]
+        try:
+            found = infer_mate_locus(bams, features["contig"], start)
+        except Exception as error:
+            logger.warning(f"could not look for the far breakpoint of "
+                           f"{variant_id}: {error}")
+            found = None
+        if found:
+            logger.info(f"{variant_id}: far breakpoint at {found[0]}:{found[1]}, "
+                        f"pooled over {len(bams)} samples")
+        loci[key] = list(found) if found else None
+
+    save_mate_loci(reports, loci)
+    named = sum(1 for v in loci.values() if v)
+    logger.info(f"far breakpoints: {named} found from the alignments, "
+                f"{len(loci) - named} taken from the record or not needed")
+    return loci
+
+
 def pending_rows(plan, plan_dir):
     """Plan rows whose image or report is still missing."""
     reports = Path(plan_dir) / REPORTS_DIR
     todo = []
     for row in plan.itertuples():
-        outputs = expected_outputs(reports, row.variant_id, row.sample_id, row._asdict())
+        outputs = expected_outputs(reports, row.variant_id, row.sample_id,
+                                   row._asdict(), Config.SAMPLOT_MAX_SPAN)
         if not all(Path(path).exists() for path in outputs):
             todo.append(row)
     return todo
@@ -72,6 +141,7 @@ def pregenerate(plan_dir, workers, limit=None, dry_run=False):
     plan = read_plan(plan_dir / PLAN_FILE)
     vds = VariantDataset.load(plan_dir / VDS_FILE)
     app = make_app(plan_dir, vds)
+    decide_mate_loci(plan, vds, app, str(plan_dir / REPORTS_DIR))
 
     todo = pending_rows(plan, plan_dir)
     if limit:

@@ -106,6 +106,10 @@ class Config:
     # pair. The default of 4 stdevs shows almost nothing for insertions, whose
     # signal is a handful of shortened pairs and split reads.
     SAMPLOT_Z = int(os.environ.get("SV_SAMPLOT_Z", 2))
+    # Above this, a variant is drawn as its two breakpoints rather than whole:
+    # samplot reads every read in the interval it is given, so a 77 Mb deletion
+    # means millions of them out of a 60 GB alignment, which never finishes.
+    SAMPLOT_MAX_SPAN = int(os.environ.get("SV_SAMPLOT_MAX_SPAN", 1_000_000))
     # Overridden per plan by pregenerate.py; the app derives it from the plan
     # being served.
     VARS_REPORT_DIR = "variant_reports"

@@ -1,7 +1,9 @@
+import json
 import os
 import random
 import re
 import subprocess
+from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 import threading
 
@@ -55,30 +57,46 @@ def samplot_extent(sv_type, start, end, svlen=None):
     return int(start), int(end), window
 
 
-def run_samplot(app, sample_id, samplot_path, sv_type, chrom, start, end,
-                svlen=None):
+def run_samplot(app, sample_id, samplot_path, sv_type, intervals, svlen=None):
+    """Draw one row. `intervals` is [(contig, start, end)] or two of them.
+
+    Two intervals put samplot in split view, one panel per breakpoint, with the
+    pairs that span them drawn across the gap. That is the only way those pairs
+    are drawn at all: samplot plots a pair by joining its two reads, so it skips
+    any pair with one read outside the window (`if len(pair) != 2: continue`),
+    and the reads that evidence an inversion or a breakend are by their nature
+    at opposite ends of it. A single window around one breakpoint shows coverage
+    and nothing else, which is what an annotator was being asked to judge from.
+    """
     BAM_DIR = app.config['BAM_DIR']
     SAMPLOT_BIN = app.config['SAMPLOT_BIN']
     bam_file = f"{BAM_DIR}/{sample_id}/{sample_id}.bam"
-    # -s/-e are the variant's own coordinates; samplot draws the flanking
-    # context itself via -w, so padding them here would misreport the SV extent.
-    start, end, window = samplot_extent(sv_type, start, end, svlen)
 
-    cmd = [
-        SAMPLOT_BIN, "plot",
-        "-n", sample_id,
-        "-b", bam_file,
-        "-o", tmp_path := f"{samplot_path}.{os.getpid()}.{threading.get_ident()}.tmp.png",
-        "-t", sv_type,
-        "-c", str(chrom),
-        "-s", str(start),
-        "-e", str(end),
-        "-w", str(window),
+    windows = []
+    cmd = [SAMPLOT_BIN, "plot", "-n", sample_id, "-b", bam_file,
+           "-o", tmp_path := f"{samplot_path}.{os.getpid()}.{threading.get_ident()}.tmp.png"]
+    for contig, start, end in intervals:
+        # -s/-e are the variant's own coordinates; samplot draws the flanking
+        # context itself via -w, so padding them here would misreport the extent.
+        start, end, window = samplot_extent(sv_type, start, end, svlen)
+        windows.append(window)
+        # One -c per interval: samplot counts intervals by how many times the
+        # chromosome is given, and silently ignores the extra coordinates
+        # without it.
+        cmd += ["-c", str(contig), "-s", str(start), "-e", str(end)]
+
+    cmd += [
+        "-w", str(max(windows)),
         # How far an insert size must sit from the mean before samplot draws the
         # pair. The default of 4 stdevs shows almost nothing for insertions,
         # whose signal is a handful of shortened pairs and split reads.
         "-z", str(app.config.get("SAMPLOT_Z", 2)),
     ]
+
+    # -w is only honoured when a type is given: without one, samplot draws
+    # exactly the interval it was handed and ignores the window entirely.
+    if sv_type:
+        cmd += ["-t", sv_type]
 
     transcripts = app.config.get("TRANSCRIPTS", "")
     if transcripts and os.path.exists(transcripts):
@@ -99,6 +117,7 @@ def run_samplot(app, sample_id, samplot_path, sv_type, chrom, start, end,
     finally:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
+
 
 def report_paths(vars_report_dir, variant_id, sample_id, side=""):
     """Where the samplot image and igv report for one variant x sample live.
@@ -188,11 +207,180 @@ def for_display(df):
     return out.fillna("")
 
 
-def expected_outputs(vars_report_dir, variant_id, sample_id, features):
+
+# Where the far breakpoint is, decided once per variant and written beside the
+# images. It has to be a property of the variant and not of the sample: the
+# search only finds the far breakpoint in someone who carries the variant, so
+# asking per sample framed the carriers' plots in split view and everyone else's
+# as a single window — the layout announced the answer before the annotator had
+# looked at anything.
+MATE_LOCI_FILE = "mate_loci.json"
+_mate_lock = threading.Lock()
+
+
+def mate_loci_path(vars_report_dir):
+    return os.path.join(os.path.dirname(os.path.abspath(vars_report_dir)),
+                        MATE_LOCI_FILE)
+
+
+def load_mate_loci(vars_report_dir):
+    """What was decided for this plan, or nothing if it was never worked out."""
+    path = mate_loci_path(vars_report_dir)
+    try:
+        with open(path) as handle:
+            return json.load(handle)
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def save_mate_loci(vars_report_dir, loci):
+    path = mate_loci_path(vars_report_dir)
+    with _mate_lock:
+        temporary = f"{path}.{os.getpid()}.tmp"
+        with open(temporary, "w") as handle:
+            json.dump(loci, handle, indent=0, sort_keys=True)
+        os.replace(temporary, path)
+
+
+def mate_key(features):
+    return f"{features['contig']}:{int(features['start'])}-{int(features['end'])}"
+
+
+# Beyond this, a cluster of odd mates is more likely a repeat than a breakpoint.
+# Genuinely enormous events are recorded with an end and never come through here.
+MAX_INFERRED_DISTANCE = 5_000_000
+
+
+def infer_mate_locus(bam_files, contig, position, window=600, support=5,
+                     max_distance=MAX_INFERRED_DISTANCE):
+    """The other breakpoint, according to the reads rather than the record.
+
+    Some callers describe an event by one end only: delly writes a 7.5 kb
+    deletion as a single base, start 36,705,364 and end 36,705,365, and nothing
+    in the record says where it finishes. Drawn from that alone the plot is a
+    window of ordinary coverage, because every pair that evidences the deletion
+    has its other read far outside it.
+
+    The reads know. Pairs facing the wrong way, or landing improbably far off,
+    cluster at the far breakpoint — for that variant, 7.5 kb away, and tightly
+    enough to point at it.
+
+    Every sample of the variant is pooled into one search. Asking them one at a
+    time would answer from whichever happened to be asked first, and a carrier
+    with only a handful of supporting reads could fall under the threshold on
+    its own while three of them together clear it. The answer belongs to the
+    variant, so the whole cohort of it gets a say.
+    """
+    import pysam  # noqa: PLC0415
+
+    counts = {}
+    for bam_file in bam_files:
+        with pysam.AlignmentFile(bam_file) as alignments:
+            for read in alignments.fetch(contig, max(position - window, 0),
+                                         position + window):
+                if (read.is_unmapped or read.is_secondary or read.is_supplementary
+                        or read.is_duplicate or not read.is_paired
+                        or read.mate_is_unmapped):
+                    continue
+
+                same_contig = read.reference_id == read.next_reference_id
+                facing_same_way = read.is_reverse == read.mate_is_reverse
+                far = same_contig and abs(read.template_length) > 4 * window
+                if not (facing_same_way or far or not same_contig):
+                    continue
+
+                mate_contig = alignments.get_reference_name(read.next_reference_id)
+                # Bucketed to the kilobase: breakpoints are not sharp, and the
+                # mates of one junction land within a fragment length of each
+                # other.
+                bucket = (mate_contig, read.next_reference_start // 1000)
+                counts.setdefault(bucket, []).append(read.next_reference_start)
+
+    if not counts:
+        return None
+    (mate_contig, _), positions = max(counts.items(), key=lambda kv: len(kv[1]))
+    if len(positions) < support:
+        return None
+
+    middle = sorted(positions)[len(positions) // 2]
+    if mate_contig != contig:
+        # Only a breakend joins two chromosomes, and a breakend says so in its
+        # ALT. A deletion whose odd mates land on another chromosome is reads
+        # going astray — a repeat, or a region that maps badly — not the far end
+        # of the deletion.
+        logger.info(f"far breakpoint of {contig}:{position} looked like "
+                    f"{mate_contig}:{middle}, on another chromosome; ignored")
+        return None
+    distance = abs(middle - position)
+    if distance < 2 * window:
+        return None  # the same breakpoint over again, not the far one
+    if distance > max_distance:
+        logger.info(f"far breakpoint of {contig}:{position} looked like "
+                    f"{middle}, {distance / 1e6:.1f} Mb away; ignored")
+        return None
+    return mate_contig, int(middle)
+
+
+def samplot_intervals(features, max_span=1_000_000, mate=None):
+    """The one or two places to draw for this variant.
+
+    Two whenever the far breakpoint is known and too distant to share a window
+    with the near one: from the record where it says so, from the breakend
+    notation for a BND, and otherwise from `mate` — what was worked out for this
+    variant once, from the alignments, and recorded for every sample of it.
+    """
+    contig = features["contig"]
+    start, end = int(features["start"]), int(features["end"])
+    _, _, window = samplot_extent(features.get("svtype"), start, end,
+                                  features.get("svlen"))
+
+    far = mate_locus(features)
+    if not far and end - start > 2 * window:
+        far = (contig, end)
+    if not far and mate:
+        far = (mate[0], int(mate[1]))
+
+    if far:
+        return [(contig, start, start + 1), (far[0], far[1], far[1] + 1)]
+    return [(contig, start, end)]
+
+
+# One panel per locus worth looking at, in the order they are shown.
+Panel = namedtuple("Panel", "side svtype contig start end label igv")
+
+
+def panels(features, max_span=1_000_000):
+    """The report panels for one row: usually one, two for a breakend.
+
+    The image needs no such list any more — samplot draws both ends of a variant
+    in one picture, in split view — but a breakend still gets a second browser
+    report, because igv-reports opens on one locus at a time and the far side of
+    an inter-chromosomal join is the half worth seeing.
+    """
+    svtype = str(features.get("svtype", ""))
+    contig = features["contig"]
+    start = int(features["start"])
+
+    mate = mate_locus(features)
+    if mate:
+        return [
+            Panel("", svtype, contig, start, int(features["end"]),
+                  f"{contig}:{start:,}", True),
+            Panel("mate", svtype, mate[0], mate[1], mate[1] + 1,
+                  f"mate side, {mate[0]}:{mate[1]:,}", True),
+        ]
+    return [Panel("", svtype, contig, start, int(features["end"]), "", True)]
+
+
+def expected_outputs(vars_report_dir, variant_id, sample_id, features,
+                     max_span=1_000_000):
     """Every file this row needs before it can be served."""
-    paths = list(report_paths(vars_report_dir, variant_id, sample_id))
-    if mate_locus(features):
-        paths += list(report_paths(vars_report_dir, variant_id, sample_id, side="mate"))
+    samplot_path, _ = report_paths(vars_report_dir, variant_id, sample_id)
+    paths = [samplot_path]
+    for panel in panels(features, max_span):
+        _, report_path = report_paths(vars_report_dir, variant_id, sample_id,
+                                      side=panel.side)
+        paths.append(report_path)
     return paths
 
 
@@ -219,44 +407,35 @@ def _get_pool(app):
 
 def generate_variant(variant_id, sample_id, features, vars_report_dir=None, app=None):
     """Produce the samplot image and igv report for one variant x sample."""
-    samplot_path, report_path = report_paths(vars_report_dir, variant_id, sample_id)
-    os.makedirs(os.path.dirname(samplot_path), exist_ok=True)
-    os.makedirs(os.path.dirname(report_path), exist_ok=True)
+    max_span = app.config.get("SAMPLOT_MAX_SPAN", 1_000_000) if app else 1_000_000
+    notation = features.get("variant_alt") or features.get("alt")
+    bam_file = f"{app.config['BAM_DIR']}/{sample_id}/{sample_id}.bam" if app else None
 
+    samplot_path, _ = report_paths(vars_report_dir, variant_id, sample_id)
+    os.makedirs(os.path.dirname(samplot_path), exist_ok=True)
     if not os.path.exists(samplot_path):
         logger.info(f"[samplot] generating {variant_id}__{sample_id}")
-        run_samplot(app, sample_id, samplot_path, features['svtype'],
-                    features['contig'], features['start'], features['end'],
+        mate = load_mate_loci(vars_report_dir).get(mate_key(features))
+        intervals = samplot_intervals(features, max_span, mate)
+        run_samplot(app, sample_id, samplot_path, features['svtype'], intervals,
                     svlen=features.get('svlen'))
 
-    if not os.path.exists(report_path):
-        logger.info(f"[igv-report] generating {variant_id}__{sample_id}")
-        run_igv_report(app, report_path, features['contig'], features['start'],
-                       features['ref'], features['alt'], sample_id,
+    for panel in panels(features, max_span):
+        _, report_path = report_paths(vars_report_dir, variant_id, sample_id,
+                                      side=panel.side)
+        os.makedirs(os.path.dirname(report_path), exist_ok=True)
+        if os.path.exists(report_path):
+            continue
+        named = f"{variant_id}__{sample_id}" + (f" ({panel.side})" if panel.side else "")
+        logger.info(f"[igv-report] generating {named}")
+        # The mate's VCF carries the record's own ALT: the breakend notation is
+        # what tells igv.js which join this is.
+        alt = notation if panel.side == "mate" else features['alt']
+        run_igv_report(app, report_path, panel.contig, panel.start,
+                       features['ref'], alt, sample_id,
                        variant_id=variant_id, svtype=features['svtype'],
-                       end=features['end'], svlen=features.get('svlen'))
-
-    # A breakend joins two loci. Rendering only the side the record is filed
-    # under shows the annotator half the evidence, and for an inter-chromosomal
-    # join the half that is missing is the informative one.
-    mate = mate_locus(features)
-    if mate:
-        mate_contig, mate_position = mate
-        mate_samplot, mate_report = report_paths(vars_report_dir, variant_id,
-                                                 sample_id, side="mate")
-        if not os.path.exists(mate_samplot):
-            logger.info(f"[samplot] generating mate side of {variant_id}__{sample_id}")
-            run_samplot(app, sample_id, mate_samplot, "BND",
-                        mate_contig, mate_position, mate_position + 1)
-        if not os.path.exists(mate_report):
-            logger.info(f"[igv-report] generating mate side of {variant_id}__{sample_id}")
-            # The record's own ALT names the join, so it is what belongs in the
-            # mate's VCF too — "<BND>" said only that this was a breakend, not
-            # which one, and igv.js had nothing to draw the connection from.
-            notation = features.get("variant_alt") or features.get("alt")
-            run_igv_report(app, mate_report, mate_contig, mate_position,
-                           features['ref'], notation, sample_id,
-                           variant_id=variant_id, svtype="BND", side="mate side")
+                       end=features['end'], svlen=features.get('svlen'),
+                       side=panel.side or None)
 
 
 def ensure_variant(variant_id, sample_id, features, vars_report_dir, app):

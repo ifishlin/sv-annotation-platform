@@ -1014,13 +1014,11 @@ dependencies = [
     { name = "h5py" },
     { name = "numpy" },
     { name = "pandas" },
+    { name = "pysam" },
     { name = "tables" },
 ]
 
 [package.dev-dependencies]
-demo = [
-    { name = "pysam" },
-]
 serve = [
     { name = "gunicorn" },
 ]
@@ -1035,11 +1033,11 @@ requires-dist = [
     { name = "h5py", specifier = ">=3.13.0" },
     { name = "numpy", specifier = ">=2.2.4" },
     { name = "pandas", specifier = ">=2.2.3" },
+    { name = "pysam", specifier = ">=0.23.0" },
     { name = "tables", specifier = ">=3.10.2" },
 ]
 
 [package.metadata.requires-dev]
-demo = [{ name = "pysam", specifier = ">=0.23.0" }]
 serve = [{ name = "gunicorn", specifier = ">=23.0.0" }]
 test = [
     { name = "requests", specifier = ">=2.32.0" },

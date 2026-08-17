@@ -28,9 +28,10 @@ export PATH="$HOME/.local/bin:$PATH"      # add to ~/.bashrc as well
 uv sync --group serve --group test
 ```
 
-Five packages and their dependencies: Flask, pandas, numpy, h5py and PyTables.
-`--group serve` adds gunicorn, `--group test` the test suites, `--group demo`
-the pysam needed to write the demo alignments.
+Six packages and their dependencies: Flask, pandas, numpy, h5py, PyTables and
+pysam — the last to read alignments, both to write the demo ones and to find a
+breakpoint a caller left out. `--group serve` adds gunicorn and `--group test`
+the test suites.
 
 Run everything through `uv run`, which keeps the environment in step by itself:
 
@@ -82,7 +83,7 @@ Check they answer:
 The bundled demo data is generated, not shipped:
 
 ```bash
-uv run --group demo scripts/make_demo_data.py    # synthetic callset + alignments
+uv run scripts/make_demo_data.py    # synthetic callset + alignments
 ```
 
 Everything in it comes from a random number generator — coordinates, read

@@ -14,7 +14,7 @@ from admin import admin as admin_blueprint  # noqa: E402
 from config import DevelopmentConfig  # noqa: E402
 from svdata import VariantDataset, get_logger  # noqa: E402
 from utils import (  # noqa: E402
-    describe_alt, ensure_variant, for_display, mate_locus, prefetch_batch,
+    describe_alt, ensure_variant, for_display, mate_locus, panels, prefetch_batch,
     report_paths,
 )
 
@@ -191,6 +191,9 @@ def validate(variant_num):  # noqa: PLR0915
         features=features_dict,
         composite_id=composite_id,
         mate=mate_locus(features_dict),
+        # Usually one panel; two for a breakend, and two for a variant too long
+        # to draw whole. The first is the one shown without a heading.
+        panels=panels(features_dict, app.config["SAMPLOT_MAX_SPAN"]),
         prev_choice=prev_choice,
         prev_time=prev_time,
         plan_done=plan_done,
@@ -214,6 +217,18 @@ def submit():
         return redirect(url_for("validate", variant_num=next_id))
     # Batch finished: hand out the next slice of the plan.
     return redirect(url_for("start_batch"))
+
+
+@app.route("/info")
+def info():
+    """What decides the stretch of genome a plot covers.
+
+    Linked from the sign-in page and from every annotation screen: an annotator
+    who cannot tell why one variant is drawn as two panels and another as one
+    has no way to know whether an empty-looking plot means no evidence or a
+    badly framed window.
+    """
+    return render_template("info.html")
 
 
 @app.route("/logout")

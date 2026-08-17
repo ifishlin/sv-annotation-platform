@@ -36,8 +36,16 @@ def main():
     samples = 0
     bam_dir = Path(Config.BAM_DIR)
     if bam_dir.is_dir():
-        samples = sum(1 for d in bam_dir.iterdir()
-                      if (d / f"{d.name}.bam.bai").exists())
+        # A shared alignment directory holds more than samples, and some of it
+        # may not be readable: Path.exists() raises on a permission error rather
+        # than answering no, which is enough to end the whole check.
+        def readable(directory):
+            try:
+                return (directory / f"{directory.name}.bam.bai").exists()
+            except OSError:
+                return False
+
+        samples = sum(1 for d in bam_dir.iterdir() if readable(d))
         print(f"    {GREEN}ok{PLAIN}      {'samples':12} {samples} with an indexed BAM")
         if not samples:
             missing += 1

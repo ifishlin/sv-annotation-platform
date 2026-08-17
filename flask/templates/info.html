@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% block title %}How a plot is framed — SV Validation{% endblock %}
+
+{% block head %}
+<style>
+  .doc { max-width: 62rem; }
+  .doc h2 { font-size: 1.15rem; font-weight: 600; margin-top: 2.2rem; }
+  .doc h2:first-of-type { margin-top: .5rem; }
+  .doc p, .doc li { color: #343a40; }
+  .doc code, .doc pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .doc pre { background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 6px;
+             padding: .8rem 1rem; font-size: .82rem; overflow-x: auto; }
+  .doc table { font-size: .88rem; }
+  .doc .lead-note { background: #fff8e1; border: 1px solid #ffe8a1;
+                    border-radius: 6px; padding: .8rem 1rem; }
+  .step { border-left: 3px solid #0d6efd; padding-left: .9rem; margin-bottom: 1.1rem; }
+  .step .no { font-weight: 700; color: #0d6efd; }
+</style>
+{% endblock %}
+
+{% block body %}
+<nav class="navbar navbar-expand bg-white border-bottom">
+  <div class="container-fluid px-4">
+    <span class="navbar-brand mb-0">SV Validation</span>
+    <span class="text-body-secondary ms-3">How a plot is framed</span>
+    <div class="ms-auto">
+      <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('index') }}">Back</a>
+    </div>
+  </div>
+</nav>
+
+<div class="container-fluid px-4 py-4">
+<div class="doc">
+
+  <p class="lead-note">
+    Every plot you are shown was drawn in advance, and something had to decide
+    which stretch of the genome it covers. For most variants the record says.
+    For about a third of them it does not, and this page is what happens then.
+  </p>
+
+  <h2>Why the framing matters</h2>
+
+  <p>samplot draws a read pair as a line joining its two reads, and it leaves out
+  any pair with one read outside the picture. The pairs that evidence an
+  inversion or a breakend are, by their nature, at opposite ends of it — so a
+  single window around one breakpoint shows coverage and nothing else. The
+  variant looks unremarkable when it is not.</p>
+
+  <p>Framed as two panels, one per breakpoint, those pairs are drawn across the
+  gap and the evidence is visible. Same variant, same sample, same reads:</p>
+
+  <table class="table table-sm">
+    <thead class="table-light">
+      <tr><th>Framing</th><th>What <code>cue_8984</code> looked like</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>One window, ±250 bp</td>
+          <td>Flat coverage, no lines. Title: <code>1.0 bp INV</code></td></tr>
+      <tr><td>Two panels</td>
+          <td>A band of same-facing pairs spanning the event.
+              Title: <code>12.65 kb INV</code></td></tr>
+    </tbody>
+  </table>
+
+  <h2>How the two points are chosen</h2>
+
+  <p>The left point is always the record's <code>start</code>. Everything below
+  decides the right one, and whether there is one at all. The window is
+  <code>min(max(500, span), 5000)</code>, so it grows with the variant and stops
+  at 5 kb.</p>
+
+  <div class="step">
+    <span class="no">1.</span> <strong>A breakend (BND)</strong> names its far
+    side in the ALT — <code>N]1:16408899]</code> means the join lands at
+    1:16,408,899. Two panels, always, and they may be on different chromosomes.
+  </div>
+
+  <div class="step">
+    <span class="no">2.</span> <strong>The record spans more than twice the
+    window.</strong> The far point is the record's own <code>end</code>. Since
+    the window stops at 5 kb, in practice this is everything longer than 10 kb —
+    whether or not the caller recorded a length. Drawn whole, a 7.5 Mb deletion
+    would put its two breakpoints a pixel from the edges with nothing in
+    between, and samplot would have to read every alignment across the span.
+  </div>
+
+  <div class="step">
+    <span class="no">3.</span> <strong>An insertion (INS).</strong> One panel,
+    always. What was inserted is not in the reference at that position, so there
+    is no far end to find. Looking anyway finds one and it is wrong: inserted
+    sequence is often a transposon, and its reads map to that transposon's
+    relatives elsewhere in the genome. One insertion on chromosome 13 pointed at
+    chromosome 7 — which is where that sequence lives, not where this variant
+    ends.
+  </div>
+
+  <div class="step">
+    <span class="no">4.</span> <strong>Everything else</strong> — a deletion,
+    duplication or inversion the caller recorded as a single base — is settled
+    by the alignments. Reads within 600 bp of the near breakpoint are collected
+    across every sample of the variant, and the abnormal ones kept: facing the
+    same way, facing outward, an insert over 2,400 bp, or a mate on another
+    contig. Their mates are bucketed by kilobase and the largest cluster wins.
+  </div>
+
+  <p>That cluster is only believed if all of these hold:</p>
+
+  <ul>
+    <li>at least <strong>5 reads</strong> support it;</li>
+    <li>it is on the <strong>same chromosome</strong> — only a breakend joins
+      two, and a breakend says so in its ALT;</li>
+    <li>it is more than <strong>1,200 bp</strong> away, or it is the same
+      breakpoint over again;</li>
+    <li>it is less than <strong>5 Mb</strong> away, or it is a repeat rather
+      than a breakpoint.</li>
+  </ul>
+
+  <p>Otherwise the plot stays a single window. Of seven refusals across two
+  plans, one cluster pointed at GRCh37's decoy contig — the sequence there to
+  absorb reads that belong nowhere — and two unrelated variants pointed at the
+  same repeat.</p>
+
+  <h2>Decided once per variant, not per sample</h2>
+
+  <p>The search only succeeds in a sample that carries the variant, since those
+  are the reads it looks for. Asked per sample it would frame carriers in split
+  view and everybody else in a single window, and the layout would tell you the
+  answer before you had looked at anything.</p>
+
+  <p>So it is worked out once, before any rendering, with every sample of the
+  variant pooled into the one search, and all four are drawn identically. What
+  differs between them is what is <em>in</em> the picture — coverage halving
+  across the deletion in one, flat in the others. That is the thing to judge.</p>
+
+  <h2>A worked example</h2>
+
+  <p><code>delly_335</code> is recorded as a deletion of one base at
+  1:36,705,364. Pooling its four samples turns up 31 abnormal reads around that
+  position, and their mates fall like this:</p>
+
+<pre>1:36,712,000–36,712,999    9 reads   ← largest cluster
+1:36,713,000–36,713,999    7 reads   ← the same breakpoint, split by the bucket edge
+1:202,898,000–202,898,999  6 reads   ← elsewhere entirely, ignored
+
+median of the largest cluster = 36,712,912</pre>
+
+  <p>Which makes it a 7.5 kb deletion, and the plot shows coverage halving
+  between the two ends. The command that draws it:</p>
+
+<pre>samplot plot -n R_0204_0205_M -b R_0204_0205_M.bam -o out.png \
+    -t DEL \
+    -c 1 -s 36705364 -e 36705365 \
+    -c 1 -s 36712912 -e 36712913 \
+    -w 500 -z 2 \
+    -T genes.gff3.gz --transcript_filename genes</pre>
+
+  <p>Each interval is opened by <code>-w</code> on both sides, so the panels
+  cover 36,704,864–36,705,864 and 36,712,412–36,713,412, and the 7 kb between
+  them is left out.</p>
+
+  <h2>What else is set</h2>
+
+  <table class="table table-sm">
+    <tbody>
+      <tr><th style="width:9rem"><code>-z 2</code></th>
+        <td>How far an insert size must sit from the mean before the pair is
+          drawn. samplot's default of 4 shows almost nothing for insertions,
+          whose signal is a handful of shortened pairs.</td></tr>
+      <tr><th><code>-t</code></th>
+        <td>The variant type. It draws the bar and the title, and without it
+          samplot ignores the window and draws the bare interval.</td></tr>
+      <tr><th>Gene track</th>
+        <td>GENCODE, reshaped: one representative transcript per gene, named
+          after the gene, with the <code>chr</code> prefix stripped to match this
+          callset's contigs.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>What the lines mean</h2>
+
+  <p>Almost every line you see is abnormal, by design. Pairs facing the wrong
+  way are all drawn, however many there are; pairs of normal orientation are
+  drawn if their insert is more than two standard deviations above the mean, and
+  otherwise one of them is drawn as a reference. The coverage underneath comes
+  from every read regardless.</p>
+
+  <table class="table table-sm">
+    <thead class="table-light">
+      <tr><th style="width:11rem">Orientation</th><th>Means</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>→ &nbsp;&nbsp; ←</td><td>Normal. The two reads face each other.</td></tr>
+      <tr><td>→ &nbsp;&nbsp; →&nbsp; or&nbsp; ← &nbsp;&nbsp; ←</td>
+        <td>Both the same way: an inversion junction. Drawn blue.</td></tr>
+      <tr><td>← &nbsp;&nbsp; →</td>
+        <td>Back to back: a tandem duplication. Drawn red.</td></tr>
+    </tbody>
+  </table>
+
+  <p class="text-body-secondary small mt-4">
+    The code is in <code>flask/utils.py</code> and
+    <code>scripts/pregenerate.py</code>; what was decided for the plan you are
+    annotating is recorded in <code>plans/&lt;plan&gt;/mate_loci.json</code>.
+  </p>
+
+</div>
+</div>
+{% endblock %}

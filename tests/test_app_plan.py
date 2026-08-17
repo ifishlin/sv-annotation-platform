@@ -189,16 +189,18 @@ def main():
         chk("I15", "畫面同時列出兩側座標",
             f"{row.contig}:{row.start}" in page
             and (not mate or f"{mate.group(1)}:{mate.group(2).replace(',', '')}" in page))
-        chk("I16", "兩張 samplot、兩份報告",
-            page.count('class="samplot-img"') == 2
+        # One image: samplot draws both ends of a breakend in it, side by side,
+        # with the pairs that span them joined across the gap. Two reports,
+        # because igv-reports opens on one locus at a time.
+        chk("I16", "一張 samplot、兩份報告",
+            page.count('class="samplot-img"') == 1
             and page.count('class="igv-frame"') == 2,
             f"""samplot {page.count('class="samplot-img"')}, """
             f"""iframe {page.count('class="igv-frame"')}""")
-        chk("I17", "mate 側的圖與報告都取得到",
-            s.get(f"{B}/samplot/{cid}/mate").status_code == 200
-            and s.get(f"{B}/report/{cid}/mate").status_code == 200)
-        chk("I18", "mate 圖與主側圖不同",
-            s.get(f"{B}/samplot/{cid}").content != s.get(f"{B}/samplot/{cid}/mate").content)
+        chk("I17", "mate 側的報告取得到",
+            s.get(f"{B}/report/{cid}/mate").status_code == 200)
+        chk("I18", "mate 報告與主側報告不同",
+            s.get(f"{B}/report/{cid}").content != s.get(f"{B}/report/{cid}/mate").content)
 
         non_bnd = next(i for i in range(len(plan)) if plan.iloc[i].svtype != "BND")
         other = s.get(f"{B}/validate/{non_bnd}").text

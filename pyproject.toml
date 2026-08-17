@@ -9,6 +9,7 @@ dependencies = [
     "h5py>=3.13.0",
     "numpy>=2.2.4",
     "pandas>=2.2.3",
+    "pysam>=0.23.0",   # to find the far breakpoint a caller did not record
     "tables>=3.10.2",  # pandas reads and writes the callset through it
 ]
 
@@ -19,9 +20,6 @@ serve = [
 test = [
     "requests>=2.32.0",  # the app suites drive it over HTTP
     "scipy>=1.15.2",     # chi-square, for the sampling checks
-]
-demo = [
-    "pysam>=0.23.0",  # scripts/make_demo_data.py writes BAMs with it
 ]
 
 [tool.uv]

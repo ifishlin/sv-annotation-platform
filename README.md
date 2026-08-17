@@ -35,6 +35,10 @@ pairs across the region, an embedded IGV browser over the same locus, the
 variant's attributes, and four buttons. Keyboard `1`–`4` to answer, arrows to
 move. Answers are written the moment they are made.
 
+How the platform decides which stretch of the genome each plot covers — and why
+that decision is harder than it sounds — is in
+[docs/breakpoints.md](docs/breakpoints.md), and in the site's own `/info` page.
+
 ## How the work is chosen
 
 Sampling is the part that decides whether the collected labels are worth

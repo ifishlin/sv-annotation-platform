@@ -18,6 +18,9 @@
         <span class="fw-semibold text-body">{{ plan_done }}</span> / {{ plan_total }} annotated
       </span>
       <a class="btn btn-sm btn-outline-secondary"
+         href="{{ url_for('info') }}" target="_info_window"
+         title="How a plot is framed">Info</a>
+      <a class="btn btn-sm btn-outline-secondary"
          href="{{ url_for('show_progress', user_id=user_id) }}"
          target="_progress_window">My progress</a>
       <a class="btn btn-sm btn-success"
@@ -60,6 +63,14 @@
         </div>
       </div>
 
+      {% if features.end - features.start > 100000 %}
+        <div class="alert alert-warning mt-3 mb-0 py-2 small" role="alert">
+          <strong>{{ "{:,}".format(features.end - features.start) }} bp {{ features.svtype }}</strong><br>
+          Too long to show whole: the plot and the browser both open on the two
+          breakpoints, with the span between them left out.
+        </div>
+      {% endif %}
+
       {% if features.svtype == 'BND' %}
         <div class="alert alert-warning mt-3 mb-0 py-2 small" role="alert">
           <strong>Breakend</strong><br>
@@ -85,13 +96,15 @@
 
     <!-- plots -->
     <div class="col-lg-9">
+      {# One image per row. Where a variant has two loci worth seeing — a
+         breakend, or anything too long to fit one window — samplot draws them
+         side by side in the same picture, with the pairs that span them joined
+         across the gap. #}
       <div class="card shadow-sm mb-3">
         <div class="card-header bg-white fw-semibold">
           Samplot
-          {% if mate %}
-            <span class="text-body-secondary fw-normal ms-1">
-              — {{ features.contig }}:{{ features.start }}
-            </span>
+          {% if panels|length > 1 %}
+            <span class="text-body-secondary fw-normal ms-1">— both breakpoints</span>
           {% endif %}
         </div>
         <div class="card-body text-center">
@@ -100,51 +113,22 @@
         </div>
       </div>
 
-      {# A breakend joins two loci; judging it from one side is judging half of it. #}
-      {% if mate %}
-        <div class="card shadow-sm mb-3">
-          <div class="card-header bg-white fw-semibold">
-            Samplot
-            <span class="text-body-secondary fw-normal ms-1">
-              — mate side, {{ mate[0] }}:{{ mate[1] }}
-            </span>
-          </div>
-          <div class="card-body text-center">
-            <img class="samplot-img" alt="samplot of the mate breakend"
-                 src="{{ url_for('serve_samplot', composite_id=composite_id, side='mate') }}">
-          </div>
-        </div>
-      {% endif %}
-
-      <div class="card shadow-sm {{ 'mb-3' if mate }}">
-        <div class="card-header bg-white fw-semibold">
-          Detailed HTML Report
-          {% if mate %}
-            <span class="text-body-secondary fw-normal ms-1">
-              — {{ features.contig }}:{{ features.start }}
-            </span>
-          {% endif %}
-        </div>
-        <div class="card-body p-0">
-          <iframe class="igv-frame"
-                  src="{{ url_for('serve_report', composite_id=composite_id) }}"></iframe>
-        </div>
-      </div>
-
-      {% if mate %}
-        <div class="card shadow-sm">
+      {% for panel in panels if panel.igv %}
+        <div class="card shadow-sm {{ 'mb-3' if not loop.last }}">
           <div class="card-header bg-white fw-semibold">
             Detailed HTML Report
-            <span class="text-body-secondary fw-normal ms-1">
-              — mate side, {{ mate[0] }}:{{ mate[1] }}
-            </span>
+            {% if panel.label %}
+              <span class="text-body-secondary fw-normal ms-1">— {{ panel.label }}</span>
+            {% endif %}
           </div>
           <div class="card-body p-0">
             <iframe class="igv-frame"
-                    src="{{ url_for('serve_report', composite_id=composite_id, side='mate') }}"></iframe>
+                    src="{{ url_for('serve_report', composite_id=composite_id,
+                                    side=panel.side) if panel.side
+                            else url_for('serve_report', composite_id=composite_id) }}"></iframe>
           </div>
         </div>
-      {% endif %}
+      {% endfor %}
     </div>
   </div>
 </div>
