@@ -143,15 +143,17 @@ development server, single threaded, its debugger only on with `SV_DEBUG=1`.
 Sign in with any name. The plan is shared, so a second name sees the same rows —
 that is what makes two annotators comparable.
 
-## Optional: a gene track
+## Optional: the gene tracks
 
 Skipped by default, because the demo variants sit at invented coordinates where
-real gene models would line up with nothing. Against a real cohort it is worth
-having, and the two tools want different formats:
+real gene models would line up with nothing. Against a real cohort both are
+worth having — one per tool, since neither can read the other's format:
 
 ```bash
 # samplot: GENCODE GFF3, reshaped into what it can actually draw
 uv run --with pysam scripts/make_samplot_gff3.py annotations/samplot.grch37.gff3.gz
+# igv-reports: UCSC refGene, with the chr prefix stripped
+uv run --with pysam scripts/make_refgene.py annotations/refgene.hg19.txt.gz
 ```
 
 `SV_WITH_GENES=1 ./scripts/bootstrap.sh` does that as part of the install.
@@ -165,8 +167,10 @@ igv-reports takes when no hosted genome id is set.
 | `SV_DATA_DIR` | `./data` | Where the callset and alignments live |
 | `SV_VDS` | `$SV_DATA_DIR/callset.hdf5` | The callset to draw plans from |
 | `SV_BAM_DIR` | `$SV_DATA_DIR/bam` | One directory per sample |
-| `SV_GENOME` | `hg19` | igv.js genome id |
-| `SV_REFGENE` | *(unset)* | Gene track for igv-reports; only used when `SV_GENOME` is unset |
+| `SV_TWOBIT` | igv.org's `hg19.2bit` | Reference sequence; a local path renders without the network |
+| `SV_IDEOGRAM` | igv.org's `cytoBand.txt.gz` | Chromosome ideogram |
+| `SV_GENOME` | `hg19` | Fallback genome id, used only if `SV_TWOBIT` is cleared |
+| `SV_REFGENE` | `annotations/refgene.hg19.txt.gz` | Gene track for the browser panel |
 | `SV_TRANSCRIPTS` | `annotations/samplot.grch37.gff3.gz` | Gene track for samplot |
 | `SV_SAMPLOT_BIN` | `~/.local/bin/samplot` | samplot executable |
 | `SV_IGVREPORT_BIN` | `~/.local/bin/create_report` | igv-reports executable |

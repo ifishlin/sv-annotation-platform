@@ -25,11 +25,13 @@ def main():
             print(f"    {YELLOW}missing{PLAIN} {name:12} {path}")
             missing += 1
 
-    # The gene track is optional: without it samplot draws the same plot with no
-    # transcript panel, which is a loss but not a failure.
-    track = Path(Config.TRANSCRIPTS)
-    print(f"    {GREEN + 'ok     ' if track.exists() else YELLOW + 'absent '}{PLAIN} "
-          f"{'TRANSCRIPTS':12} {track}")
+    # The gene tracks are not required to render: without them the plots come out
+    # the same minus their gene panels, which is a loss and not a failure. One
+    # per tool, because the two read different formats.
+    for name in ("TRANSCRIPTS", "REFGENE"):
+        track = Path(getattr(Config, name) or "")
+        state = f"{GREEN}ok     " if track.name and track.exists() else f"{YELLOW}absent "
+        print(f"    {state}{PLAIN} {name:12} {track if track.name else '(not set)'}")
 
     samples = 0
     bam_dir = Path(Config.BAM_DIR)

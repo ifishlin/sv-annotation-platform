@@ -20,16 +20,22 @@ to be changed about GENCODE and why each of those failures is silent.
 Point `TRANSCRIPTS` (or `SV_TRANSCRIPTS`) at the result. ~17 MB, one transcript
 for each of 57,820 genes.
 
-## igv-reports' gene track (optional)
-
-Only needed when `GENOME` is unset: a hosted genome id brings its own RefSeq
-track, and igv-reports embeds it in the report, so passing this as well draws
-the same genes twice.
+## igv-reports' gene track (required for genes in the browser panel)
 
 ```bash
-curl -O https://hgdownload.soe.ucsc.edu/goldenPath/hg19/database/refGene.txt.gz
-gunzip -c refGene.txt.gz | sort -k3,3 -k5,5n | bgzip > refGene.hg19.txt.gz
-tabix -s 3 -b 5 -e 6 -0 refGene.hg19.txt.gz
+uv run --with pysam scripts/make_refgene.py annotations/refgene.hg19.txt.gz
 ```
 
-Point `SV_REFGENE` at the result.
+The same shape of problem as above, one layer later. Passing `--genome hg19`
+makes igv-reports fetch igv.org's description of hg19 and add the tracks it
+declares, one of which is UCSC's ncbiRefSeq. It queries that by both `2` and
+`chr2`, so it finds the genes — and writes the rows through unchanged, keeping
+`chr2`, which igv.js cannot place when the reference slice and the VCF both say
+`2`. The result is a track that is present, labelled, and empty at every locus.
+
+So the reference is named by file instead (`SV_TWOBIT`, `SV_IDEOGRAM`), which
+brings no tracks with it, and this is the only gene track a report gets. Without
+it there are none. Rendering also stops re-downloading a 20 MB table per report
+to find nothing, which was a third of the time it took.
+
+Point `SV_REFGENE` at the result (~4 MB, 78,106 transcripts over 28,237 genes).

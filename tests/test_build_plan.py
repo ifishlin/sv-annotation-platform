@@ -20,9 +20,29 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "flask"))
 
 import build_plan as bp  # noqa: E402
+from config import Config  # noqa: E402
 from svdata import VariantDataset  # noqa: E402
 
 RESULTS = []
+
+def small_callset(destination, variants=200):
+    """A callset small enough to test sampling against, cut from the real one.
+
+    These suites need a pool of a couple of hundred variants: a draw of ten
+    plans has to cover most of it for the coverage and uniformity checks to mean
+    anything, and against a full callset of 118,000 it never would. They used to
+    read a hand-made small_n200.hdf5 sitting beside the cohort on one particular
+    machine, which is why they failed the moment they were run anywhere else.
+    """
+    destination = Path(destination)
+    if destination.exists():
+        return str(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with bp.VariantSource(Config.FULL_VDS_PATH) as source:
+        chosen = list(source.features.index[:variants])
+        bp.write_subset(source, chosen, str(destination))
+    return str(destination)
+
 
 
 def chk(tid, desc, ok, note=""):
@@ -40,10 +60,14 @@ def run(argv, plan_root, **over):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--vds", default="/Volumes/Fish/sv_data/small_n200.hdf5")
-    parser.add_argument("--bam-dir", default="/Volumes/Fish/sv_data/bam")
+    # Both default to the configured callset and alignments, cut down below;
+    # nothing here may name one machine's paths.
+    parser.add_argument("--vds", default=None)
+    parser.add_argument("--bam-dir", default=Config.BAM_DIR)
     parser.add_argument("--work", default=str(ROOT / "tests" / ".work" / "plan_tests"))
     opts = parser.parse_args()
+    if opts.vds is None:
+        opts.vds = small_callset(ROOT / "tests" / ".work" / "small.hdf5")
 
     work = Path(opts.work)
     shutil.rmtree(work, ignore_errors=True)

@@ -52,14 +52,24 @@ class Config:
     # ── External tools ───────────────────────────────────────────────────────
     SAMPLOT_BIN = _tool("samplot", "SV_SAMPLOT_BIN")
     IGVREPORT_BIN = _tool("create_report", "SV_IGVREPORT_BIN")
-    # igv.js genome id. Must match the build the callset was called against:
-    # gene positions differ by megabases between hg19 and hg38.
+    # The reference is named by file rather than by genome id. Passing --genome
+    # hg19 makes igv-reports fetch igv.org's description of hg19 and add the
+    # tracks it declares, and the RefSeq track it declares cannot be drawn: its
+    # rows keep UCSC's "chr2" where the rest of the report says "2", so igv.js
+    # shows an empty track and offers no way to decline it. Naming the reference
+    # directly skips that. Either of these can be a local file — a machine with
+    # hg19.2bit on disk renders without reaching the network at all.
+    TWOBIT = os.environ.get("SV_TWOBIT",
+                            "https://igv.org/genomes/data/hg19/hg19.2bit")
+    IDEOGRAM = os.environ.get("SV_IDEOGRAM",
+                              "https://igv.org/genomes/data/hg19/cytoBand.txt.gz")
+    # The fallback: clear TWOBIT and igv-reports resolves the reference by id
+    # again, empty track and all. Must match the build the callset was called
+    # against — gene positions differ by megabases between hg19 and hg38.
     GENOME = os.environ.get("SV_GENOME", "hg19")
-    # Optional gene track for igv-reports (UCSC refGene, bgzipped and tabix
-    # indexed). Only used when GENOME is unset: a hosted genome id brings its own
-    # RefSeq track, which igv-reports embeds, so passing this as well draws the
-    # same genes twice.
-    REFGENE = os.environ.get("SV_REFGENE", "")
+    # Gene models for igv-reports — the only gene track a report gets, now that
+    # the reference is named by file. Built by scripts/make_refgene.py.
+    REFGENE = _path("SV_REFGENE", REPO_DIR, "annotations", "refgene.hg19.txt.gz")
     # Gene models for samplot's transcript track — a different format, built by
     # scripts/make_samplot_gff3.py. See annotations/README.md.
     TRANSCRIPTS = _path("SV_TRANSCRIPTS", REPO_DIR, "annotations",

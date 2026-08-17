@@ -84,7 +84,9 @@ def table_rows(page):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="http://127.0.0.1:5000")
-    parser.add_argument("--plan-dir", default=str(ROOT / "plans" / "current"))
+    # The plan being served, wherever SV_PLAN_ROOT put it — not a fixed path
+    # inside the repository.
+    parser.add_argument("--plan-dir", default=str(Path(Config.PLAN_ROOT) / "current"))
     opts = parser.parse_args()
 
     B = opts.base

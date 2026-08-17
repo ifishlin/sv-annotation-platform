@@ -374,7 +374,7 @@ def run_igv_report(app, igv_report_path, chrom, start, ref, alt, variant_sample_
     IGVREPORT_BIN = app.config['IGVREPORT_BIN']
     BAM_DIR = app.config['BAM_DIR']
     REFGENE = app.config['REFGENE']
-    GENOME = app.config.get("GENOME", "hg19")
+    TWOBIT = app.config.get("TWOBIT", "")
     # Unique per thread: a random 16-bit name collided often enough to matter once
     # several workers ran at the same time.
     tag = f"{os.getpid()}_{threading.get_ident()}"
@@ -391,17 +391,14 @@ def run_igv_report(app, igv_report_path, chrom, start, ref, alt, variant_sample_
     tmp_html = f"{output_html}.{tag}.tmp.html"
     logger.info("run_igv_report")
 
-    # A hosted genome id brings its own RefSeq track, so passing ours as well
-    # drew the same genes twice. It is only needed when there is no hosted
-    # genome to supply one. igv-reports fails outright on a track path that does
-    # not exist, so a missing file is dropped rather than passed as an empty
-    # string.
+    # The only gene track the report gets. igv-reports fails outright on a track
+    # path that does not exist, so a missing file is dropped rather than passed
+    # as an empty string — the report then has no genes at all.
     tracks = [vcf_file, bam_file]
-    if not GENOME:
-        if REFGENE and os.path.exists(REFGENE):
-            tracks.append(REFGENE)
-        elif REFGENE:
-            logger.warning(f"REFGENE not found at {REFGENE}; rendering without genes")
+    if REFGENE and os.path.exists(REFGENE):
+        tracks.append(REFGENE)
+    elif REFGENE:
+        logger.warning(f"REFGENE not found at {REFGENE}; rendering without genes")
 
     # Open on the same stretch samplot draws, so the two panels are comparable:
     # --window is the context added around the variant, --flanking how much
@@ -412,9 +409,19 @@ def run_igv_report(app, igv_report_path, chrom, start, ref, alt, variant_sample_
 
     title = " ".join(str(part) for part in
                      (variant_id, svtype, side, "in", variant_sample_name) if part)
+    # Naming the reference by file keeps igv.org's genome description — and the
+    # undrawable RefSeq track it declares — out of the report.
+    if TWOBIT:
+        reference = ["--twobit", TWOBIT]
+        ideogram = app.config.get("IDEOGRAM", "")
+        if ideogram:
+            reference += ["--ideogram", ideogram]
+    else:
+        reference = ["--genome", app.config.get("GENOME", "hg19")]
+
     cmd = [
         IGVREPORT_BIN, vcf_file,
-        "--genome", GENOME,
+        *reference,
         "--tracks", *tracks,
         "--flanking", str(2 * window),
         "--window", str(window),
