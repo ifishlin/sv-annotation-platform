@@ -4,8 +4,7 @@
   {% for label, value, note in [
       ("Plans", plans|length, ""),
       ("Annotations", total_answers, ""),
-      ("Annotators", users|length,
-       disabled_users ~ " disabled" if disabled_users else "")] %}
+      ("Annotators", users|length, "")] %}
     <div class="col-6 col-lg-4">
       <div class="card shadow-sm"><div class="card-body py-3">
         <div class="stat">{{ value }}</div>

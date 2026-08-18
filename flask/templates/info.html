@@ -67,26 +67,28 @@
   <h2>Why the framing matters</h2>
 
   <p>samplot draws a read pair as a line joining its two reads, and it leaves out
-  any pair with one read outside the picture. The pairs that evidence an
-  inversion or a breakend are, by their nature, at opposite ends of it — so a
-  single window around one breakpoint shows coverage and nothing else. The
-  variant looks unremarkable when it is not.</p>
+  any pair with one read outside the picture. So whenever a variant's two
+  breakpoints sit further apart than the window, not one of the pairs that
+  evidence it can be drawn, and all that is left is coverage. The variant looks
+  unremarkable when it is not.</p>
 
   <p>Framed as two panels, one per breakpoint, those pairs are drawn across the
-  gap and the evidence is visible. Same variant, same sample, same reads:</p>
+  gap and the evidence is visible:</p>
 
-  <table class="table table-sm">
-    <thead class="table-light">
-      <tr><th>Framing</th><th>What <code>cue_8984</code> looked like</th></tr>
-    </thead>
-    <tbody>
-      <tr><td>One window, ±250 bp</td>
-          <td>Flat coverage, no lines. Title: <code>1.0 bp INV</code></td></tr>
-      <tr><td>Two panels</td>
-          <td>A band of same-facing pairs spanning the event.
-              Title: <code>12.65 kb INV</code></td></tr>
-    </tbody>
-  </table>
+  <figure class="figure w-100">
+    <img src="{{ url_for('static', filename='img/framing-delly_9547.png') }}"
+         class="figure-img img-fluid rounded border" alt="samplot plot of
+         delly_9547 in sample R_0246_0249_I, drawn as two panels">
+    <figcaption class="figure-caption">
+      <code>delly_9547</code> is recorded as a deletion of a single base at
+      6:39,979,404 — framed on that alone, this would be 500 bp of ordinary
+      coverage. The far breakpoint came from the alignments, and the two panels
+      show what is actually there: a dozen pairs whose insert is a thousand times
+      too long, one split read crossing the junction, and coverage at half its
+      level between the two ends. Read the gap in the middle as the 3 kb that has
+      been left out, not as missing data.
+    </figcaption>
+  </figure>
 
   <h2>How the two points are chosen</h2>
 
@@ -237,6 +239,13 @@ median of the largest cluster = 36,712,912</pre>
   framing, not the absence of a variant.</p>
 
   <p class="text-body-secondary small mt-4">
+    The two tools themselves:
+    <a href="https://github.com/ryanlayer/samplot">samplot</a> draws the picture,
+    <a href="https://github.com/igvteam/igv-reports">igv-reports</a> builds the
+    browser below it.
+  </p>
+
+  <p class="text-body-secondary small">
     The code is in <code>flask/utils.py</code> and
     <code>scripts/pregenerate.py</code>; what was decided for the plan you are
     annotating is recorded in <code>plans/&lt;plan&gt;/mate_loci.json</code>.

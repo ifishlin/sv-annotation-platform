@@ -169,10 +169,13 @@
 <script>
   // Keyboard: 1-4 pick a genotype, arrows move between variants.
   const CHOICES = {"1": "HOMREF", "2": "HET", "3": "HOMALT", "4": "UNK"};
-  const PREV = {{ 'null' if variant_num == 0 else "'%s'" % url_for('validate', variant_num=variant_num - 1) }};
-  const NEXT = {{ 'null' if variant_num == plan_total - 1 else "'%s'" % url_for('validate', variant_num=variant_num + 1) }};
+  // tojson, not a hand-quoted string: autoescaping turned the quotes of one
+  // into &#39; and the whole script stopped parsing, which is why none of these
+  // shortcuts ever worked.
+  const PREV = {{ (none if variant_num == 0 else url_for('validate', variant_num=variant_num - 1)) | tojson }};
+  const NEXT = {{ (none if variant_num == plan_total - 1 else url_for('validate', variant_num=variant_num + 1)) | tojson }};
 
-  document.addEventListener("keydown", (e) => {
+  function onKey(e) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = (e.target.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea") return;
@@ -187,6 +190,28 @@
     } else if (e.key === "ArrowRight" && NEXT) {
       window.location.href = NEXT;
     }
-  });
+  }
+
+  document.addEventListener("keydown", onKey);
+
+  // The reports are iframes, and a key pressed after clicking inside one is
+  // delivered to that document and never reaches this one — so the shortcuts
+  // stopped working the moment anybody scrolled the browser, which is the first
+  // thing they do. The reports come from this same origin, so the same handler
+  // can be attached inside each one.
+  function captureFrameKeys(frame) {
+    try {
+      const doc = frame.contentDocument;
+      if (doc) doc.addEventListener("keydown", onKey);
+    } catch (err) {
+      /* a cross-origin frame cannot be reached; the page still works by
+         clicking, and there is nothing useful to say about it here. */
+    }
+  }
+
+  for (const frame of document.querySelectorAll("iframe.igv-frame")) {
+    captureFrameKeys(frame);                       // already loaded from cache
+    frame.addEventListener("load", () => captureFrameKeys(frame));
+  }
 </script>
 {% endblock %}

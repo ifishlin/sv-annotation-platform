@@ -411,11 +411,12 @@ def generate_variant(variant_id, sample_id, features, vars_report_dir=None, app=
     notation = features.get("variant_alt") or features.get("alt")
     bam_file = f"{app.config['BAM_DIR']}/{sample_id}/{sample_id}.bam" if app else None
 
+    mate = load_mate_loci(vars_report_dir).get(mate_key(features))
+
     samplot_path, _ = report_paths(vars_report_dir, variant_id, sample_id)
     os.makedirs(os.path.dirname(samplot_path), exist_ok=True)
     if not os.path.exists(samplot_path):
         logger.info(f"[samplot] generating {variant_id}__{sample_id}")
-        mate = load_mate_loci(vars_report_dir).get(mate_key(features))
         intervals = samplot_intervals(features, max_span, mate)
         run_samplot(app, sample_id, samplot_path, features['svtype'], intervals,
                     svlen=features.get('svlen'))
@@ -431,10 +432,26 @@ def generate_variant(variant_id, sample_id, features, vars_report_dir=None, app=
         # The mate's VCF carries the record's own ALT: the breakend notation is
         # what tells igv.js which join this is.
         alt = notation if panel.side == "mate" else features['alt']
+        # panel.end, not the record's: on the mate side of a breakend the two
+        # belong to different chromosomes, and igv-reports reads END as an end on
+        # the record's own contig. A join from 1:217,134,606 to 5:7,225,546 was
+        # written as 5:7,225,546-217,134,607 — past the end of chromosome 5 — and
+        # igv.js gave up with "Invalid array length" and an empty second panel.
+        #
+        # Where the far breakpoint came from the alignments, it is the end of
+        # this record even though the caller did not say so, and igv-reports
+        # frames on POS..END: without it a 3.9 kb deletion recorded as one base
+        # opened 500 bp around the near side, so the picture above showed the
+        # event and the browser below showed one edge of it. Same contig only —
+        # END is an end on this one — and igv-reports splits the view itself
+        # above its --maxlen, so nothing here decides one window or two.
+        end = panel.end
+        if not panel.side and mate and str(mate[0]) == str(panel.contig):
+            end = max(end, int(mate[1]) + 1)
         run_igv_report(app, report_path, panel.contig, panel.start,
                        features['ref'], alt, sample_id,
                        variant_id=variant_id, svtype=features['svtype'],
-                       end=features['end'], svlen=features.get('svlen'),
+                       end=end, svlen=features.get('svlen'),
                        side=panel.side or None)
 
 

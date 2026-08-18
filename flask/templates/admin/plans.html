@@ -2,7 +2,17 @@
 {% block admin %}
 <div class="d-flex align-items-center mb-3">
   <h1 class="h5 fw-bold mb-0">Plans</h1>
-  <a class="btn btn-sm btn-primary ms-auto" href="{{ url_for('admin.new_plan') }}">New plan</a>
+  {% if job and job.status == 'running' %}
+    <span class="ms-auto d-inline-flex align-items-center gap-2">
+      <span class="text-body-secondary small">
+        Drawing {{ job.plan_id }} ({{ job.done }}/{{ job.total or "?" }})
+      </span>
+      <a class="btn btn-sm btn-primary disabled" aria-disabled="true" tabindex="-1"
+         title="One plan is drawn at a time. Wait for this one to finish.">New plan</a>
+    </span>
+  {% else %}
+    <a class="btn btn-sm btn-primary ms-auto" href="{{ url_for('admin.new_plan') }}">New plan</a>
+  {% endif %}
 </div>
 
 <div class="card shadow-sm">

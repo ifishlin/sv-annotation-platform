@@ -25,3 +25,6 @@ flask/temp/
 # Reference tracks — large and re-downloadable; see annotations/README.md
 annotations/*.gz
 annotations/*.tbi
+
+# Written by scripts/remote_plan.sh next to the plans
+remote_plan.log

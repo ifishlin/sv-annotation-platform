@@ -185,7 +185,7 @@ def restart_soon(plan_id, delay=1.0):
     threading.Timer(delay, restart).start()
 
 
-def _run_remote_job(config, extra):
+def _run_remote_job(settings, extra):
     """Draw and render a plan on the machine that holds the alignments.
 
     The same scripts/remote_plan.sh an operator runs by hand, so there is one
@@ -194,13 +194,13 @@ def _run_remote_job(config, extra):
     drives the progress display.
     """
     global _job
-    log = plan_root().parent / "remote_plan.log"
+    log = Path(settings["plan_root"]).parent / "remote_plan.log"
     try:
         environment = dict(os.environ,
-                           SV_RENDER_HOST=config["RENDER_HOST"],
-                           SV_RENDER_DIR=config["RENDER_DIR"],
-                           SV_RENDER_THREADS=str(config["RENDER_THREADS"]),
-                           SV_PLAN_ROOT=str(plan_root()),
+                           SV_RENDER_HOST=settings["host"],
+                           SV_RENDER_DIR=settings["directory"],
+                           SV_RENDER_THREADS=str(settings["threads"]),
+                           SV_PLAN_ROOT=settings["plan_root"],
                            # This process restarts itself below, once it has
                            # recorded how the job went; the script signalling
                            # gunicorn first would take the worker down mid-job.
@@ -243,23 +243,35 @@ def _run_remote_job(config, extra):
             restart_soon(_job["plan_id"], delay=2.0)
         else:
             logger.error(f"remote plan job failed ({code}); see {log}")
-    except Exception as error:
-        logger.error(f"remote plan job failed: {error}")
-        _job.update({"status": "failed", "error": str(error),
+    except BaseException as error:
+        # Anything at all: a job whose thread dies quietly leaves the badge
+        # saying "running" until the server is restarted, which is how a missing
+        # application context looked from the outside.
+        logger.error(f"remote plan job failed: {error!r}")
+        _job.update({"status": "failed", "error": repr(error),
                      "finished": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
     finally:
         _job_lock.release()
 
 
 def start_remote_job(config, extra=()):
-    """Begin a remote draw-and-render, unless something is already running."""
+    """Begin a remote draw-and-render, unless something is already running.
+
+    Everything the job needs is read out here, in the request, because
+    current_app does not exist in the thread — reaching for it there killed the
+    job before it had even opened its log, and left the badge saying "running"
+    for ever.
+    """
     global _job
     if not _job_lock.acquire(blocking=False):
         return False
+    settings = {"host": config["RENDER_HOST"], "directory": config["RENDER_DIR"],
+                "threads": config["RENDER_THREADS"],
+                "plan_root": str(plan_root())}
     _job = {"plan_id": "(being drawn)", "status": "running", "done": 0,
-            "total": None, "remote": config["RENDER_HOST"],
+            "total": None, "remote": settings["host"],
             "started": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-    threading.Thread(target=_run_remote_job, args=(config, list(extra)),
+    threading.Thread(target=_run_remote_job, args=(settings, list(extra)),
                      daemon=True).start()
     return True
 
@@ -314,7 +326,6 @@ def overview():
         # disables one, so it was the same number as Annotators. Disabling is
         # rare and about one particular person, which is a question for the user
         # list rather than a figure to glance at.
-        disabled_users=sum(1 for u in users if u["status"] == "disabled"),
         job=job_state(),
     )
 

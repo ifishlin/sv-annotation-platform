@@ -128,9 +128,26 @@ class VariantSource:
         return pd.DataFrame(data)
 
 
+# Where a plan may draw from. The unplaced scaffolds and the decoy are there to
+# absorb reads that belong nowhere, so a variant called on one is not something
+# anybody can judge by eye — there is no gene track and the alignments are mostly
+# misplaced. igv-reports cannot even draw them: hg19.2bit calls GL000224.1
+# "chrUn_gl000224", so asking for the reference sequence by the callset's name
+# returns nothing and the report dies. Excluding them at the sampling step is the
+# honest version of that — the alternative is renaming contigs to produce a
+# picture of a locus nobody should be annotating.
+PRIMARY_CONTIGS = {str(n) for n in range(1, 23)} | {"X", "Y"}
+
+
 def select_variants(features, size, random_fraction, rare_types, min_per_rare,
                     rng, exclude=()):
     """Pick the variants for a plan: a uniform layer plus a rare-type quota."""
+    on_primary = features.contig.astype(str).isin(PRIMARY_CONTIGS)
+    if not on_primary.all():
+        logger.info(f"skipping {int((~on_primary).sum())} variants on "
+                    f"{features.contig.astype(str)[~on_primary].nunique()} "
+                    f"non-primary contigs")
+        features = features[on_primary]
     pool = features[~features.index.isin(set(exclude))]
     if pool.empty:
         # Every variant has been used recently. Better to repeat variants than to

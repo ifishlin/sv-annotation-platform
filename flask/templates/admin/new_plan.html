@@ -12,9 +12,11 @@
 {% if error %}<div class="alert alert-danger"><pre class="mb-0 small">{{ error }}</pre></div>{% endif %}
 {% if job and job.status == 'running' %}
   <div class="alert alert-warning">
-    Rendering {{ job.plan_id }} ({{ job.done }}/{{ job.total or "?" }}). Drawing a
-    plan is fine, but only one render runs at a time.
+    {{ job.plan_id }} is still being drawn ({{ job.done }}/{{ job.total or "?" }}).
+    One at a time — this form is closed until it finishes, and the page refreshes
+    on its own.
   </div>
+  <script>setTimeout(() => location.reload(), 20000);</script>
 {% endif %}
 
 <div class="card shadow-sm" style="max-width: 640px;">
@@ -41,9 +43,16 @@
         <label class="form-label fw-semibold" for="vds">Source callset</label>
         <input class="form-control" id="vds" name="vds" value="{{ config.FULL_VDS_PATH }}">
       </div>
-      <button class="btn btn-primary" type="submit">Draw plan</button>
+      <button class="btn btn-primary" type="submit"
+              {{ 'disabled' if job and job.status == 'running' }}>Draw plan</button>
       <span class="text-body-secondary small ms-2">
-        Sampling takes seconds; rendering is a separate step.
+        {% if job and job.status == 'running' %}
+          Waiting for {{ job.plan_id }}.
+        {% elif config.RENDER_HOST %}
+          Drawing and rendering happen together on {{ config.RENDER_HOST }}.
+        {% else %}
+          Sampling takes seconds; rendering is a separate step.
+        {% endif %}
       </span>
     </form>
   </div>
