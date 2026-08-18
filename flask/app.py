@@ -14,8 +14,8 @@ from admin import admin as admin_blueprint  # noqa: E402
 from config import DevelopmentConfig  # noqa: E402
 from svdata import VariantDataset, get_logger  # noqa: E402
 from utils import (  # noqa: E402
-    describe_alt, ensure_variant, for_display, mate_locus, panels, prefetch_batch,
-    report_paths,
+    describe_alt, ensure_variant, expected_outputs, for_display, mate_locus,
+    panels, prefetch_batch, report_paths,
 )
 
 logger = get_logger()
@@ -164,10 +164,24 @@ def validate(variant_num):  # noqa: PLR0915
 
     # Same entry point the prefetcher uses, so if this row is already being
     # generated we wait on that work instead of starting a second copy of it.
-    pending = ensure_variant(variant_id, sample_id, features_dict, VARS_REPORT_DIR, app)
-    if pending is not None:
-        logger.info(f"waiting for {composite_id} to be generated")
-        pending.result()
+    missing = [path for path in expected_outputs(
+        VARS_REPORT_DIR, variant_id, sample_id, features_dict,
+        app.config["SAMPLOT_MAX_SPAN"]) if not os.path.exists(path)]
+    if missing and not app.config["RENDER_ON_DEMAND"]:
+        # Drawing it here would use whatever alignments this machine happens to
+        # hold, which are not the ones the plan was rendered from.
+        logger.error(f"{composite_id} is missing {len(missing)} file(s) and this "
+                     f"machine does not render: {os.path.basename(missing[0])}")
+        return render_template("missing.html", composite_id=composite_id,
+                               variant_num=variant_num, missing=len(missing),
+                               plan_id=PLAN_ID, user_id=user_id,
+                               plan_total=len(PLAN)), 503
+    if missing:
+        pending = ensure_variant(variant_id, sample_id, features_dict,
+                                 VARS_REPORT_DIR, app)
+        if pending is not None:
+            logger.info(f"waiting for {composite_id} to be generated")
+            pending.result()
 
     answered = annotated_rows(user_id)
     previous = answered.get(composite_id)

@@ -102,6 +102,20 @@ class Config:
 
     # ── Rendering ────────────────────────────────────────────────────────────
     MAX_THREADS = int(os.environ.get("SV_MAX_THREADS", 4))
+    # Whether this machine may draw a missing image itself. True is right when it
+    # holds the alignments the plan was rendered from — it fills a gap with the
+    # same picture that was there. It is wrong when the rendering happened
+    # somewhere else, where a gap gets filled from whatever alignments are here,
+    # and nothing on screen says so. Set SV_RENDER_ON_DEMAND=0 on a machine that
+    # only serves what another one rendered.
+    RENDER_ON_DEMAND = os.environ.get("SV_RENDER_ON_DEMAND", "1") != "0"
+    # Where rendering happens, when it does not happen here. Set these and both
+    # the admin section and scripts/remote_plan.sh draw the plan on that machine
+    # and copy the finished images back; leave them unset and everything is done
+    # locally, which is right for one machine that holds its own alignments.
+    RENDER_HOST = os.environ.get("SV_RENDER_HOST", "")
+    RENDER_DIR = os.environ.get("SV_RENDER_DIR", "")
+    RENDER_THREADS = int(os.environ.get("SV_RENDER_THREADS", 10))
     # How far an insert size must sit from the mean before samplot draws the
     # pair. The default of 4 stdevs shows almost nothing for insertions, whose
     # signal is a handful of shortened pairs and split reads.

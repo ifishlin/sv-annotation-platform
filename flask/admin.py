@@ -10,6 +10,7 @@ an unconfigured admin area should not advertise that it exists.
 
 import functools
 import io
+import re
 import shutil
 import signal
 import json
@@ -162,6 +163,107 @@ def _run_job(plan_dir, workers):
         _job_lock.release()
 
 
+def restart_soon(plan_id, delay=1.0):
+    """Come back as a new process, a moment from now.
+
+    The plan is read once at startup — that is what makes a page a file read
+    rather than an HDF5 query — so serving a different one means restarting.
+    Delayed so the response that asked for it gets out first.
+    """
+    def restart():
+        logger.info(f"restarting to serve {plan_id}")
+        if under_gunicorn():
+            # Re-execing a worker would replace it with a second master. HUP
+            # asks the real master to bring workers back, which re-imports the
+            # app and so re-reads the plan.
+            os.kill(os.getppid(), signal.SIGHUP)
+        else:
+            # execv replaces this process in place: same pid, same socket, no
+            # supervisor needed to bring it back.
+            os.execv(sys.executable, [sys.executable] + sys.argv)
+
+    threading.Timer(delay, restart).start()
+
+
+def _run_remote_job(config, extra):
+    """Draw and render a plan on the machine that holds the alignments.
+
+    The same scripts/remote_plan.sh an operator runs by hand, so there is one
+    description of the sequence rather than two that drift. Its output is kept
+    for the page to show, and the count it prints on the way through is what
+    drives the progress display.
+    """
+    global _job
+    log = plan_root().parent / "remote_plan.log"
+    try:
+        environment = dict(os.environ,
+                           SV_RENDER_HOST=config["RENDER_HOST"],
+                           SV_RENDER_DIR=config["RENDER_DIR"],
+                           SV_RENDER_THREADS=str(config["RENDER_THREADS"]),
+                           SV_PLAN_ROOT=str(plan_root()),
+                           # This process restarts itself below, once it has
+                           # recorded how the job went; the script signalling
+                           # gunicorn first would take the worker down mid-job.
+                           SV_NO_RESTART="1")
+        command = ["bash", str(REPO_ROOT / "scripts" / "remote_plan.sh"), *extra]
+        with open(log, "w") as handle:
+            process = subprocess.Popen(command, cwd=REPO_ROOT, env=environment,
+                                       stdout=handle, stderr=subprocess.STDOUT)
+
+            watcher = threading.Event()
+
+            def poll():
+                # pregenerate prints "  57/120 (…)" as it goes; the remote log is
+                # streamed into this file, so the last one is the progress.
+                while not watcher.wait(5):
+                    try:
+                        seen = re.findall(r"(\d+)/(\d+) \(",
+                                          log.read_text(errors="replace"))
+                        if seen:
+                            _job["done"], _job["total"] = (int(seen[-1][0]),
+                                                           int(seen[-1][1]))
+                    except OSError:
+                        pass
+
+            threading.Thread(target=poll, daemon=True).start()
+            code = process.wait()
+            watcher.set()
+
+        tail = log.read_text(errors="replace").strip().splitlines()
+        _job.update({"finished": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                     "status": "done" if code == 0 else "failed",
+                     "plan_id": tail[-1].strip() if code == 0 and tail else _job["plan_id"],
+                     "log": "\n".join(tail[-25:])})
+        if code == 0:
+            _job["done"] = _job.get("total") or _job.get("done")
+            # The script has already pointed `current` at it, which the plan list
+            # reads from disk and reports as serving. Until this process comes
+            # back it is still holding the previous plan in memory, so the page
+            # and the annotation screen would disagree.
+            restart_soon(_job["plan_id"], delay=2.0)
+        else:
+            logger.error(f"remote plan job failed ({code}); see {log}")
+    except Exception as error:
+        logger.error(f"remote plan job failed: {error}")
+        _job.update({"status": "failed", "error": str(error),
+                     "finished": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+    finally:
+        _job_lock.release()
+
+
+def start_remote_job(config, extra=()):
+    """Begin a remote draw-and-render, unless something is already running."""
+    global _job
+    if not _job_lock.acquire(blocking=False):
+        return False
+    _job = {"plan_id": "(being drawn)", "status": "running", "done": 0,
+            "total": None, "remote": config["RENDER_HOST"],
+            "started": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+    threading.Thread(target=_run_remote_job, args=(config, list(extra)),
+                     daemon=True).start()
+    return True
+
+
 def start_job(plan_dir, workers):
     """Begin rendering, unless something is already rendering."""
     global _job
@@ -208,7 +310,11 @@ def overview():
         users=users,
         choices=store.choice_distribution(),
         total_answers=sum(p["answers"] for p in plans),
-        active_users=sum(1 for u in users if u["status"] == "active"),
+        # No count of active accounts: every account is active until somebody
+        # disables one, so it was the same number as Annotators. Disabling is
+        # rare and about one particular person, which is a question for the user
+        # list rather than a figure to glance at.
+        disabled_users=sum(1 for u in users if u["status"] == "disabled"),
         job=job_state(),
     )
 
@@ -304,6 +410,30 @@ def new_plan():
     config = current_app.config
     if request.method == "POST":
         form = request.form
+        if config["RENDER_HOST"]:
+            # Drawn and rendered where the alignments are, then copied back. The
+            # form's numbers are passed through to build_plan.py there.
+            extra = []
+            for field, option in (("size", "--size"),
+                                  ("samples", "--samples-per-variant"),
+                                  ("carriers", "--carriers-per-variant"),
+                                  ("min_rare", "--min-per-rare"),
+                                  ("exclude", "--exclude-previous"),
+                                  ("seed", "--seed")):
+                if form.get(field):
+                    extra += [option, form[field]]
+            if not start_remote_job(config, extra):
+                return render_template("admin/message.html",
+                                       title="Something is already running",
+                                       message="One plan is drawn at a time. Wait "
+                                               "for the current job to finish.",
+                                       back=url_for("admin.plans"))
+            return render_template(
+                "admin/message.html", title="Drawing on " + config["RENDER_HOST"],
+                message="The plan is being drawn and rendered where the "
+                        "alignments are, and will be copied here and served once "
+                        "every image exists. This page refreshes.",
+                back=url_for("admin.plans"), reload_after=20)
         command = [
             sys.executable, str(REPO_ROOT / "scripts" / "build_plan.py"),
             "--plan-root", str(plan_root()),
@@ -332,10 +462,20 @@ def new_plan():
 @admin.route("/plans/<plan_id>/generate", methods=["POST"])
 @requires_admin
 def generate(plan_id):
+    config = current_app.config
     directory = plan_root() / plan_id
     if not (directory / PLAN_FILE).exists():
         abort(404)
-    if not start_job(directory, current_app.config["MAX_THREADS"]):
+    if config["RENDER_HOST"]:
+        # Nothing here can draw this plan's images: the alignments are elsewhere,
+        # and rendering with the stand-ins would fill it with the wrong reads.
+        return render_template(
+            "admin/message.html", title="Rendered elsewhere",
+            message=f"This machine does not render. Draw a new plan instead — it "
+                    f"is built and rendered on {config['RENDER_HOST']} and copied "
+                    f"back — or re-run scripts/remote_plan.sh there.",
+            back=url_for("admin.plans"))
+    if not start_job(directory, config["MAX_THREADS"]):
         logger.warning("a generation job is already running")
     return redirect(url_for("admin.plan_detail", plan_id=plan_id))
 
@@ -357,21 +497,7 @@ def activate_plan(plan_id):
                                message=str(error),
                                back=url_for("admin.plan_detail", plan_id=plan_id))
 
-    # The plan is read once at startup, so serving a different one means coming
-    # back as a new process.
-    def restart():
-        logger.info(f"restarting to serve {plan_id}")
-        if under_gunicorn():
-            # Re-execing a worker would replace it with a second master. HUP
-            # asks the real master to bring workers back, which re-imports the
-            # app and so re-reads the plan.
-            os.kill(os.getppid(), signal.SIGHUP)
-        else:
-            # execv replaces this process in place: same pid, same socket, no
-            # supervisor needed to bring it back.
-            os.execv(sys.executable, [sys.executable] + sys.argv)
-
-    threading.Timer(1.0, restart).start()
+    restart_soon(plan_id)
     return render_template("admin/message.html", title="Activated",
                            message=f"Now serving {plan_id}. The server is "
                                    "restarting; this page will reload shortly.",

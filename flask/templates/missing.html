@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Image missing — SV Validation{% endblock %}
+
+{% block body %}
+<nav class="navbar navbar-expand bg-white border-bottom">
+  <div class="container-fluid px-4">
+    <span class="navbar-brand mb-0">SV Validation</span>
+    <span class="position-badge ms-4">
+      <span class="now">{{ variant_num + 1 }}</span>
+      <span class="sep">/</span> {{ plan_total }}
+    </span>
+    <div class="ms-auto d-flex gap-2">
+      <a class="btn btn-sm btn-outline-secondary"
+         href="{{ url_for('validate', variant_num=variant_num - 1) }}">← Prev</a>
+      <a class="btn btn-sm btn-outline-secondary"
+         href="{{ url_for('validate', variant_num=variant_num + 1) }}">Next →</a>
+      <a class="btn btn-sm btn-light border" href="{{ url_for('logout') }}">
+        {{ user_id }} <span class="text-body-secondary ms-1">· log out</span>
+      </a>
+    </div>
+  </div>
+</nav>
+
+<div class="container py-5" style="max-width: 40rem;">
+  <div class="card shadow-sm">
+    <div class="card-body p-4">
+      <h1 class="h5 fw-semibold">This row has no pictures yet</h1>
+      <p class="text-body-secondary">
+        {{ missing }} of its file{{ '' if missing == 1 else 's' }}
+        {{ 'is' if missing == 1 else 'are' }} not on this machine, and this
+        machine does not draw them: the plots for
+        <code>{{ plan_id }}</code> were rendered where the alignments are, and
+        anything drawn here would be of the wrong reads.
+      </p>
+      <p class="text-body-secondary mb-4">
+        Nothing is wrong with your answers. Skip to the next row, and tell
+        whoever runs the plan — <code>{{ composite_id }}</code> needs
+        re-rendering.
+      </p>
+      <div class="d-flex gap-2">
+        <a class="btn btn-primary"
+           href="{{ url_for('validate', variant_num=variant_num + 1) }}">Next row</a>
+        <a class="btn btn-outline-secondary" href="{{ url_for('resume') }}">
+          Next unanswered</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

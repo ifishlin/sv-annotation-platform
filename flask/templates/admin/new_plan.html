@@ -1,6 +1,14 @@
 {% extends "admin/base.html" %}
 {% block admin %}
 <h1 class="h5 fw-bold mb-3">New plan</h1>
+{% if config.RENDER_HOST %}
+  <div class="alert alert-info small">
+    Drawn and rendered on <code>{{ config.RENDER_HOST }}</code>, where the
+    alignments are, then copied here and served once every image exists. This
+    machine holds stand-ins for all but three samples, so it does not draw plots
+    itself. Around five minutes for a plan of {{ config.PLAN_SIZE }}.
+  </div>
+{% endif %}
 {% if error %}<div class="alert alert-danger"><pre class="mb-0 small">{{ error }}</pre></div>{% endif %}
 {% if job and job.status == 'running' %}
   <div class="alert alert-warning">

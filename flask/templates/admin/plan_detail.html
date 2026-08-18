@@ -9,7 +9,8 @@
 
   <div class="ms-auto d-flex gap-2">
     {% if plan.exists and not plan.ready %}
-      <form method="post" action="{{ url_for('admin.generate', plan_id=plan.plan_id) }}">
+      <form method="post" action="{{ url_for('admin.generate', plan_id=plan.plan_id) }}"
+            {% if config.RENDER_HOST %}title="This machine does not render; draw a new plan instead"{% endif %}>
         <button class="btn btn-sm btn-primary"
                 {{ 'disabled' if job and job.status == 'running' }}>Render images</button>
       </form>

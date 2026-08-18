@@ -183,6 +183,34 @@ igv-reports takes when no hosted genome id is set.
 | `SV_SECRET_KEY` | `dev` | Flask session key — change it if exposed |
 | `SV_ADMIN_TOKEN` | *(unset)* | Enables `/admin`; unset means it 404s |
 | `SV_DEBUG` | *(unset)* | `1` turns on Flask's debugger in the dev server |
+| `SV_RENDER_ON_DEMAND` | `1` | `0` refuses to draw a missing image; for a machine that only serves |
+| `SV_RENDER_HOST` | *(unset)* | Draw and render plans on this host instead, over ssh |
+| `SV_RENDER_DIR` | *(unset)* | The checkout to use on that host |
+| `SV_RENDER_THREADS` | `10` | Concurrent renders there |
+
+## Rendering somewhere else
+
+One machine holding the alignments and drawing its own plots is the simple case,
+and the default. Where the alignments are too large to sit beside the site —
+13.5 TB of them, in the cohort this was built for — the two jobs can be split:
+
+```bash
+export SV_RENDER_HOST=me@rendering-host      # where the alignments are
+export SV_RENDER_DIR=/path/to/checkout       # this project, over there
+export SV_RENDER_ON_DEMAND=0                 # and this machine must not draw
+
+./scripts/remote_plan.sh --size 30
+```
+
+That draws the plan and renders it on the other host, copies the finished plan
+back (~25 MB), checks every image arrived, points `current` at it and restarts.
+The admin section's "new plan" runs the same script. It has to be initiated from
+the serving side, which is also the side that verifies the copy.
+
+`SV_RENDER_ON_DEMAND=0` matters more than it looks. Without it, a serving machine
+that finds an image missing draws one from whatever alignments it has, which are
+not the ones the plan was rendered from, and nothing about the resulting plot
+says so.
 
 ## Working offline
 
