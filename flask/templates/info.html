@@ -38,6 +38,32 @@
     For about a third of them it does not, and this page is what happens then.
   </p>
 
+  <h2>The two panels are not the same thing</h2>
+
+  <table class="table table-sm">
+    <thead class="table-light">
+      <tr><th style="width:34%">Samplot, the picture on top</th>
+          <th>Detailed HTML Report, the browser below</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>A summary. One line per read pair, coverage underneath, and only the
+          odd pairs drawn.</td>
+        <td>The reads themselves, one by one. Scroll, zoom, hover for details.</td>
+      </tr>
+      <tr>
+        <td>Drawn by <code>samplot</code> into a fixed image.</td>
+        <td>Drawn by <code>igv.js</code>, the same viewer as desktop IGV.</td>
+      </tr>
+      <tr>
+        <td>Needs both reads of a pair on screen to draw the pair at all — which
+          is what the rest of this page is about.</td>
+        <td>Draws one read at a time, so it does not. Reads whose mate is
+          missing, far away or facing the wrong way are coloured.</td>
+      </tr>
+    </tbody>
+  </table>
+
   <h2>Why the framing matters</h2>
 
   <p>samplot draws a read pair as a line joining its two reads, and it leaves out
@@ -176,7 +202,7 @@ median of the largest cluster = 36,712,912</pre>
     </tbody>
   </table>
 
-  <h2>What the lines mean</h2>
+  <h2>What the lines mean (samplot)</h2>
 
   <p>Almost every line you see is abnormal, by design. Pairs facing the wrong
   way are all drawn, however many there are; pairs of normal orientation are
@@ -196,6 +222,19 @@ median of the largest cluster = 36,712,912</pre>
         <td>Back to back: a tandem duplication. Drawn red.</td></tr>
     </tbody>
   </table>
+
+  <h2>What the colours mean (the browser)</h2>
+
+  <p>Reads are grey when nothing about them is unusual. A read is coloured when
+  its mate sits somewhere it should not: too far away, too close, facing the
+  wrong way, or on another chromosome — each of those gets its own colour, and
+  reads sharing a colour are pointing at the same place.</p>
+
+  <p>This works in a single window, since a read carries the position of its
+  mate whether or not that mate is on screen. So the browser can show the
+  evidence where the picture above cannot, and the two are worth reading
+  together: colour in the browser and no line in the plot usually means the
+  framing, not the absence of a variant.</p>
 
   <p class="text-body-secondary small mt-4">
     The code is in <code>flask/utils.py</code> and

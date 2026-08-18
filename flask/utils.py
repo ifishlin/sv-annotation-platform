@@ -570,10 +570,22 @@ def run_igv_report(app, igv_report_path, chrom, start, ref, alt, variant_sample_
     tmp_html = f"{output_html}.{tag}.tmp.html"
     logger.info("run_igv_report")
 
+    # The alignment goes through --track-config rather than --tracks, because
+    # that is the only way to set colorBy. igv.js draws a read at a time and
+    # knows where each one's mate is, so it can mark the odd ones — facing the
+    # wrong way, or a mate improbably far off — without the mate being on
+    # screen. Left at the default they are all the same grey, and the evidence
+    # is there but invisible.
+    track_config = f"{scratch}/tracks.json"
+    with open(track_config, "w") as handle:
+        json.dump([{"url": bam_file, "name": variant_sample_name,
+                    "type": "alignment", "format": "bam", "height": 500,
+                    "colorBy": "unexpectedPair"}], handle)
+
     # The only gene track the report gets. igv-reports fails outright on a track
     # path that does not exist, so a missing file is dropped rather than passed
     # as an empty string — the report then has no genes at all.
-    tracks = [vcf_file, bam_file]
+    tracks = [vcf_file]
     if REFGENE and os.path.exists(REFGENE):
         tracks.append(REFGENE)
     elif REFGENE:
@@ -602,6 +614,7 @@ def run_igv_report(app, igv_report_path, chrom, start, ref, alt, variant_sample_
         IGVREPORT_BIN, vcf_file,
         *reference,
         "--tracks", *tracks,
+        "--track-config", track_config,
         "--flanking", str(2 * window),
         "--window", str(window),
         "--info-columns", "SVTYPE", "END", "SVLEN",
@@ -628,7 +641,7 @@ def run_igv_report(app, igv_report_path, chrom, start, ref, alt, variant_sample_
         return {"success": False, "stdout": e.stdout, "stderr": e.stderr, "output": output_html}
     finally:
         # These were leaking on every failure.
-        for path in (vcf_file, tmp_html):
+        for path in (vcf_file, track_config, tmp_html):
             if os.path.exists(path):
                 os.remove(path)
         if os.path.isdir(scratch) and not os.listdir(scratch):
