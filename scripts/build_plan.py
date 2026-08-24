@@ -23,6 +23,7 @@ the plan reads a few hundred slices rather than all 31M rows.
 import argparse
 import json
 import logging
+import math
 import os
 import sys
 from datetime import date, datetime, timedelta
@@ -189,58 +190,120 @@ def select_variants(features, size, random_fraction, rare_types, min_per_rare,
     return dict(sorted(chosen.items(), key=lambda kv: order[kv[0]]))
 
 
-def select_samples(genotypes, usable, m_samples, n_carriers, rng):
-    """Pick the samples to annotate for one variant.
+def role_of(sample_id):
+    """S, M or I — the last field of the id.
 
-    Prefers one sample per family, and lets carriers and controls cover for each
-    other when a variant is carried by almost everyone (or almost no one).
+    Measured against the genotypes rather than taken on trust: within a family
+    S and M share the fewest alleles of any pair, and every I shares with both,
+    which is the pattern of two parents and their children.
+    """
+    parts = sample_id.split("_")
+    return parts[-1] if len(parts) > 2 else ""
+
+
+def carrier_family_count(n_families, fraction):
+    """How many of a variant's families should be ones that carry it.
+
+    Rounded up — asking for 70% of 9 families means 7, not 6 — but a control
+    family is always kept back, because a variant nobody in the picture carries
+    is the only thing that shows what the locus looks like when it is quiet.
+    Asking for 100% is taken at face value.
+    """
+    carriers = math.ceil(n_families * fraction)
+    # With a single family there is nothing to hold back: keeping the control
+    # would leave the variant with nobody carrying it in the whole picture.
+    if fraction < 1 and n_families > 1 and carriers >= n_families:
+        carriers = n_families - 1
+    return max(0, min(carriers, n_families))
+
+
+def select_families(genotypes, usable, n_families, carrier_fraction, rng):
+    """Pick whole trios to annotate for one variant.
+
+    A row on its own says whether a sample looks like it carries the variant. A
+    trio says something the row cannot: a variant present in the child and in
+    neither parent was either new in that child or never there at all, and the
+    second is far more common. So the unit of sampling is a family — a child
+    with its mother and father — rather than an unrelated individual.
     """
     rows = genotypes[genotypes.sample_id.isin(usable)]
     if rows.empty:
         return rows
 
-    def draw(frame, count, used_families, other_families=frozenset()):
-        if count <= 0 or frame.empty:
-            return frame.iloc[0:0]
-        shuffled = frame.sample(frac=1, random_state=int(rng.integers(2**31)))
-        # One per family first — including families already used by the other
-        # group — then fall back to whoever is left.
-        fresh = shuffled[~shuffled.family_id.isin(used_families)]
-        # Among those, prefer families the other group cannot supply: taking one
-        # it could have covered leaves it repeating a family later.
-        fresh = fresh.assign(
-            _shared=fresh.family_id.isin(other_families)
-        ).sort_values("_shared", kind="stable").drop(columns="_shared")
-        picked = fresh.drop_duplicates("family_id").head(count)
-        if len(picked) < count:
-            rest = shuffled[~shuffled.index.isin(picked.index)]
-            picked = pd.concat([picked, rest.head(count - len(picked))])
-        used_families.update(picked.family_id)
-        return picked
+    rows = rows.assign(family_id=rows.sample_id.map(family_of),
+                       role=rows.sample_id.map(role_of))
 
-    rows = rows.assign(family_id=rows.sample_id.map(family_of))
-    carriers, controls = rows[rows.alt > 0], rows[rows.alt == 0]
+    complete = {}
+    for family_id, members in rows.groupby("family_id"):
+        parents = {role: members[members.role == role] for role in ("S", "M")}
+        children = members[members.role == "I"]
+        if children.empty or any(frame.empty for frame in parents.values()):
+            continue  # not a whole trio here; nothing to say about inheritance
+        # The child is drawn here, before the family is called a carrier or a
+        # control, so that the label describes the three rows that will actually
+        # be shown. Choosing it afterwards let a family count as carrying on the
+        # strength of a sibling who never appeared, and the trio came out empty.
+        child = children.iloc[int(rng.integers(len(children)))]
+        complete[family_id] = (parents["S"].iloc[0], parents["M"].iloc[0], child)
 
-    take_c = min(n_carriers, len(carriers))
-    take_n = min(m_samples - take_c, len(controls))
-    if (short := m_samples - take_c - take_n) > 0:
-        take_c = min(take_c + short, len(carriers))
-    if (short := m_samples - take_c - take_n) > 0:
-        take_n = min(take_n + short, len(controls))
+    if not complete:
+        return rows.iloc[0:0]
 
-    # Draw from the scarcer pool first. A variant carried by everyone but one
-    # person leaves a single control, and if a carrier has already taken that
-    # person's family the control has to reuse it — reserving it first keeps the
-    # four rows in four families.
-    used_families = set()
-    groups = sorted(((carriers, take_c), (controls, take_n)), key=lambda g: len(g[0]))
-    picked = pd.concat([
-        draw(frame, count, used_families,
-             other_families=set(groups[1 - index][0].family_id))
-        for index, (frame, count) in enumerate(groups)
-    ])
-    # Shuffle so carriers are not simply the first rows the annotator sees.
-    return picked.sample(frac=1, random_state=int(rng.integers(2**31)))
+    def carries(entry):
+        return bool(any(member.alt > 0 for member in entry))
+
+    carrier_ids = [f for f, entry in complete.items() if carries(entry)]
+    control_ids = [f for f, entry in complete.items() if not carries(entry)]
+
+    n_families = min(n_families, len(complete))
+    want_carriers = carrier_family_count(n_families, carrier_fraction)
+    take_c = min(want_carriers, len(carrier_ids))
+
+    if not take_c:
+        # Nobody in a whole trio carries it — the carriers, if any, are in
+        # families that cannot supply one, or are siblings who were not drawn.
+        # One family is enough to show what the locus looks like; four would be
+        # twelve screens of nothing.
+        take_n = min(1, len(control_ids))
+    elif take_c < want_carriers:
+        # Most variants in the cohort are carried by one or two families, so
+        # asking for three and padding the rest with controls produced twelve
+        # screens of which nine were quiet: 83% of a plan showed nothing. Where
+        # the carriers run out, the controls stop at the same number instead of
+        # filling the quota, and the variant is drawn from fewer families.
+        take_n = min(take_c, len(control_ids))
+    else:
+        take_n = min(n_families - take_c, len(control_ids))
+        # Whichever pool runs dry, the other covers for it: a variant carried by
+        # almost every family has no controls to offer, and one carried by
+        # nobody has no carriers.
+        if (short := n_families - take_c - take_n) > 0:
+            take_c = min(take_c + short, len(carrier_ids))
+        if (short := n_families - take_c - take_n) > 0:
+            take_n = min(take_n + short, len(control_ids))
+
+    def draw(ids, count):
+        if count <= 0 or not ids:
+            return []
+        return list(rng.choice(np.array(ids, dtype=object), size=count, replace=False))
+
+    picked = draw(carrier_ids, take_c) + draw(control_ids, take_n)
+    rng.shuffle(picked)
+
+    frames = []
+    for family_id in picked:
+        father, mother, child = complete[family_id]
+        # Always child, mother, father — the roles are written in the sample ids
+        # anyway, so shuffling them hid nothing and only made the order of the
+        # three screens unpredictable. The child was drawn at random above:
+        # preferring one who carries the variant put the carriers in known
+        # positions once the order was fixed, which is a pattern an annotator
+        # would learn within a plan.
+        frames.append(pd.DataFrame([child, mother, father]))
+
+    # Families stay together and in one order, so the three screens of a trio
+    # are consecutive; only the order of the families themselves is random.
+    return pd.concat(frames)
 
 
 def build_plan(source, usable, cfg, rng, exclude=()):
@@ -252,9 +315,9 @@ def build_plan(source, usable, cfg, rng, exclude=()):
 
     frames = []
     for variant_id, is_random in chosen.items():
-        picked = select_samples(
+        picked = select_families(
             source.genotypes(variant_id), usable,
-            cfg["samples_per_variant"], cfg["carriers_per_variant"], rng,
+            cfg["families_per_variant"], cfg["carrier_fraction"], rng,
         )
         if picked.empty:
             logger.warning(f"{variant_id}: no usable samples, dropped from plan")
@@ -276,7 +339,7 @@ def build_plan(source, usable, cfg, rng, exclude=()):
         raise RuntimeError("no variants could be planned")
 
     plan = pd.concat(frames, ignore_index=True)
-    lead = ["variant_id", "sample_id", "svtype", "is_random", "family_id",
+    lead = ["variant_id", "sample_id", "svtype", "is_random", "family_id", "role",
             "contig", "start", "end", "svlen", "variant_alt"]
     return plan[lead + [c for c in plan.columns if c not in lead]]
 
@@ -323,6 +386,10 @@ def summarise(plan, features, settings):
     per_variant = plan.drop_duplicates("variant_id")
     carriers = plan.groupby("variant_id").alt.apply(lambda s: (s > 0).sum())
     families = plan.groupby("variant_id").family_id.nunique()
+    # A family counts as carrying if anybody in its trio does.
+    families_carrying = (plan.assign(has=plan.alt > 0)
+                         .groupby(["variant_id", "family_id"]).has.any()
+                         .groupby("variant_id").sum())
     source_mix = features.svtype.value_counts(normalize=True)
 
     lines = [
@@ -341,8 +408,12 @@ def summarise(plan, features, settings):
         f"random fraction     {settings['random_fraction']}",
         f"rare svtypes        {', '.join(settings['rare_svtypes'])} "
         f"(at least {settings['min_per_rare']} each)",
-        f"samples per variant {settings['samples_per_variant']} "
-        f"({settings['carriers_per_variant']} carriers + rest controls)",
+        f"families per variant {settings['families_per_variant']} "
+        f"({settings['carrier_families']} of them carrying, the rest controls; "
+        f"{settings['carrier_fraction']:.0%} requested, rounded up)",
+        f"rows per variant    three per family — a child with its mother and "
+        f"father — and fewer families where the cohort cannot supply the "
+        f"carrying ones asked for",
         f"excluded variants   {settings['excluded']} (used by the last "
         f"{settings['exclude_previous']} plans)",
         "",
@@ -379,17 +450,20 @@ def summarise(plan, features, settings):
 
     lines += [
         "",
-        "Samples per variant",
+        "Per variant",
         "-" * 60,
         f"carriers            min {carriers.min()}, median {int(carriers.median())}, "
         f"max {carriers.max()}",
-        f"families per variant min {families.min()}, median {int(families.median())}, "
+        f"families             min {families.min()}, median {int(families.median())}, "
         f"max {families.max()}",
-        f"variants with fewer carriers than requested  "
-        f"{int((carriers < settings['carriers_per_variant']).sum())}",
+        f"families carrying    min {families_carrying.min()}, "
+        f"median {int(families_carrying.median())}, max {families_carrying.max()}",
+        f"variants with fewer carrying families than asked for  "
+        f"{int((families_carrying < settings['carrier_families']).sum())}",
         "",
-        "Rows are shuffled within each variant, so position does not reveal",
-        "which samples carry the variant.",
+        "The three rows of a family are consecutive and always in the order",
+        "child, mother, father. The families themselves are in random order, so",
+        "position does not reveal which of them carries the variant.",
         "",
     ]
     return "\n".join(lines)
@@ -545,10 +619,12 @@ def main(argv=None):
     parser.add_argument("--random-fraction", type=float,
                         default=Config.PLAN_RANDOM_FRACTION)
     parser.add_argument("--min-per-rare", type=int, default=Config.PLAN_MIN_PER_RARE)
-    parser.add_argument("--samples-per-variant", type=int,
-                        default=Config.SAMPLES_PER_VARIANT)
-    parser.add_argument("--carriers-per-variant", type=int,
-                        default=Config.CARRIERS_PER_VARIANT)
+    parser.add_argument("--families-per-variant", type=int,
+                        default=Config.FAMILIES_PER_VARIANT,
+                        help="trios per variant; each contributes three rows")
+    parser.add_argument("--carrier-fraction", type=float,
+                        default=Config.CARRIER_FAMILY_FRACTION,
+                        help="share of them that should carry it, rounded up")
     parser.add_argument("--interval-days", type=int, default=Config.PLAN_INTERVAL_DAYS)
     parser.add_argument("--rollover", default=Config.PLAN_ROLLOVER,
                         choices=["expire", "complete", "manual"])
@@ -597,8 +673,8 @@ def main(argv=None):
             "random_fraction": args.random_fraction,
             "rare_svtypes": Config.PLAN_RARE_SVTYPES,
             "min_per_rare": args.min_per_rare,
-            "samples_per_variant": args.samples_per_variant,
-            "carriers_per_variant": args.carriers_per_variant,
+            "families_per_variant": args.families_per_variant,
+            "carrier_fraction": args.carrier_fraction,
         }, rng, exclude=exclude)
 
         # %.17g so the evidence values survive the csv round trip exactly.
@@ -618,8 +694,10 @@ def main(argv=None):
         "size": int(plan.variant_id.nunique()),
         "requested_size": args.size,
         "rows": int(len(plan)),
-        "samples_per_variant": args.samples_per_variant,
-        "carriers_per_variant": args.carriers_per_variant,
+        "families_per_variant": args.families_per_variant,
+        "carrier_fraction": args.carrier_fraction,
+        "carrier_families": carrier_family_count(args.families_per_variant,
+                                                 args.carrier_fraction),
         "random_fraction": args.random_fraction,
         "rare_svtypes": Config.PLAN_RARE_SVTYPES,
         "min_per_rare": args.min_per_rare,

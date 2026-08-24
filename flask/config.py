@@ -92,8 +92,17 @@ class Config:
     PLAN_ROLLOVER = "expire"  # expire | complete | manual
     PLAN_EXCLUDE_PREVIOUS = 3  # skip variants used by the last N plans (0 = off)
     PLAN_SEED = None  # set an int to make a plan reproducible
-    SAMPLES_PER_VARIANT = 4  # how many samples to annotate per variant
-    CARRIERS_PER_VARIANT = 3  # of those, how many should carry the variant
+    # A variant is annotated family by family: one trio is a child with its
+    # mother and father, and so three rows. Sampling whole trios is what makes
+    # inheritance visible — a variant in the child and in neither parent is
+    # either new in that child or not there at all, and the second is far more
+    # common.
+    FAMILIES_PER_VARIANT = 4
+    # Share of them that should carry it, rounded up, with one control family
+    # always kept back. Where the cohort cannot supply that many, the controls
+    # match the carriers rather than filling the quota — see
+    # build_plan.select_families.
+    CARRIER_FAMILY_FRACTION = 0.7
 
     # ── Answers ──────────────────────────────────────────────────────────────
     # One database for every plan and annotator, so answers can be compared

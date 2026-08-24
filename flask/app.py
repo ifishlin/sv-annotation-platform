@@ -264,7 +264,10 @@ def page_not_found(e):
 # thing they are being asked to judge. The blinded view drops it; the full view
 # stays reachable by URL for whoever is checking the data.
 BLIND_DROP_COLS = ["ref", "alt", "is_phased", "pe", "sr", "dhfc",
-                   "cue", "manta", "delly", "smoove", "is_random", "family_id"]
+                   "cue", "manta", "delly", "smoove", "is_random", "family_id",
+                   # The sample id ends in _I, _M or _S, so the column repeated
+                   # what was already on the row beside it.
+                   "role"]
 
 
 @app.route("/progress/<user_id>")

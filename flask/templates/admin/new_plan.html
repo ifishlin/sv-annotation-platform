@@ -6,7 +6,11 @@
     Drawn and rendered on <code>{{ config.RENDER_HOST }}</code>, where the
     alignments are, then copied here and served once every image exists. This
     machine holds stand-ins for all but three samples, so it does not draw plots
-    itself. Around five minutes for a plan of {{ config.PLAN_SIZE }}.
+    itself. A plan of {{ config.PLAN_SIZE }} variants at
+    {{ config.FAMILIES_PER_VARIANT }} families each is at most
+    {{ config.PLAN_SIZE * config.FAMILIES_PER_VARIANT * 3 }} rows — fewer where
+    the cohort has too few carrying families to fill the quota, since the
+    controls then match their number rather than padding it out.
   </div>
 {% endif %}
 {% if error %}<div class="alert alert-danger"><pre class="mb-0 small">{{ error }}</pre></div>{% endif %}
@@ -24,8 +28,10 @@
     <form method="post">
       {% for name, label, value, help in [
           ("size", "Variants", config.PLAN_SIZE, "How many variants this plan covers"),
-          ("samples", "Samples per variant", config.SAMPLES_PER_VARIANT, ""),
-          ("carriers", "Carriers per variant", config.CARRIERS_PER_VARIANT, "The rest are controls"),
+          ("families", "Families per variant", config.FAMILIES_PER_VARIANT,
+           "One family is a trio — a child with its mother and father — so three rows each"),
+          ("carrier_fraction", "Carrying families", config.CARRIER_FAMILY_FRACTION,
+           "Share of them where somebody carries the variant, as 0-1. Rounded up, one control family always kept back. Where the cohort cannot supply that many, the controls match the carriers instead of filling the quota"),
           ("min_rare", "Minimum per rare type", config.PLAN_MIN_PER_RARE, "INV, DUP and BND"),
           ("exclude", "Exclude last N plans", config.PLAN_EXCLUDE_PREVIOUS, "0 to allow repeats")] %}
         <div class="mb-3">

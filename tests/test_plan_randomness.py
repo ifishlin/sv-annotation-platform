@@ -76,7 +76,8 @@ def main():
     np.random.seed(seed)
     print(f"seed {seed}  (rerun with --seed {seed} to reproduce)\n", flush=True)
 
-    M, CARRIERS, MIN_RARE = 4, 3, 3
+    FAMILIES, FRACTION, MIN_RARE = 4, 0.7, 3
+    ROWS = FAMILIES * 3   # a family is a trio
     work = Path(opts.work)
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
@@ -86,8 +87,8 @@ def main():
         root = work / f"run{run:02d}"
         bp.main(["--vds", opts.vds, "--bam-dir", opts.bam_dir,
                  "--plan-root", str(root), "--size", str(opts.size),
-                 "--samples-per-variant", str(M),
-                 "--carriers-per-variant", str(CARRIERS),
+                 "--families-per-variant", str(FAMILIES),
+                 "--carrier-fraction", str(FRACTION),
                  "--min-per-rare", str(MIN_RARE),
                  "--exclude-previous", "0", "--no-subset",
                  "--seed", str(seed + run),
@@ -103,9 +104,10 @@ def main():
         print("--- 每份計畫的結構 ---", flush=True)
         bad_size, bad_group, bad_carriers, bad_bam, bad_rare, bad_dup = [], [], [], [], [], []
         for i, plan in enumerate(plans):
-            if plan.variant_id.nunique() != opts.size or len(plan) != opts.size * M:
+            if (plan.variant_id.nunique() != opts.size
+                    or len(plan) % 3 or len(plan) > opts.size * ROWS):
                 bad_size.append(i)
-            if set(plan.groupby("variant_id").size()) != {M}:
+            if any(n % 3 or n > ROWS for n in plan.groupby("variant_id").size()):
                 bad_group.append(i)
             if plan.duplicated(["variant_id", "sample_id"]).any():
                 bad_dup.append(i)
@@ -122,16 +124,33 @@ def main():
             for variant_id, group in plan.groupby("variant_id"):
                 rows = src.genotypes(variant_id)
                 rows = rows[rows.sample_id.isin(usable)]
-                want = min(CARRIERS, int((rows.alt > 0).sum()))
-                if int((group.alt > 0).sum()) < want:
+                rows = rows.assign(family_id=rows.sample_id.map(bp.family_of),
+                                   role=rows.sample_id.map(bp.role_of))
+                # Guaranteed carriers only: the child that stands for a family
+                # is drawn at random, so a family whose only carrier is one of
+                # several siblings can legitimately come out as a control.
+                whole, carrying = set(), set()
+                for family_id, members in rows.groupby("family_id"):
+                    if {"S", "M"} <= set(members.role) and "I" in set(members.role):
+                        whole.add(family_id)
+                        parents = members[members.role.isin(("S", "M"))]
+                        children = members[members.role == "I"]
+                        if (parents.alt > 0).any() or (children.alt > 0).all():
+                            carrying.add(family_id)
+                want = min(bp.carrier_family_count(FAMILIES, FRACTION),
+                           len(carrying), min(FAMILIES, len(whole)))
+                drawn = (group.assign(has=group.alt > 0)
+                         .groupby("family_id").has.any().sum())
+                if int(drawn) < want:
                     bad_carriers.append((i, variant_id))
 
-        chk("N1", f"{opts.runs} 份計畫的變異數與列數都正確", not bad_size, f"{bad_size}")
-        chk("N2", "每變異都是 M 列", not bad_group, f"{bad_group}")
+        chk("N1", f"{opts.runs} 份計畫的變異數正確、列數為 3 的倍數且不超過上限",
+            not bad_size, f"{bad_size}")
+        chk("N2", "每變異的列數是 3 的倍數且不超過上限", not bad_group, f"{bad_group}")
         chk("N3", "無重複配對", not bad_dup, f"{bad_dup}")
         chk("N4", "抽到的樣本都有 BAM", not bad_bam, f"{bad_bam}")
         chk("N5", "稀有類別每份都達標", not bad_rare, f"{bad_rare[:4]}")
-        chk("N6", "帶有者數每份都達標", not bad_carriers, f"{bad_carriers[:4]}")
+        chk("N6", "帶變異家庭數每份都達標", not bad_carriers, f"{bad_carriers[:4]}")
 
         # ---------- randomness ----------
         print("--- 隨機性 ---", flush=True)
@@ -238,22 +257,31 @@ def main():
             for variant_id, group in plan.groupby("variant_id"):
                 rows = src.genotypes(variant_id)
                 rows = rows[rows.sample_id.isin(usable)]
-                rows = rows.assign(family_id=rows.sample_id.map(bp.family_of))
-                carriers, controls = rows[rows.alt > 0], rows[rows.alt == 0]
-                take_c = min(CARRIERS, len(carriers))
-                take_n = min(M - take_c, len(controls))
-                # Both bounds matter: each group can only offer as many families
-                # as it has, and the two groups may share families, so the union
-                # caps the total.
-                possible = min(
-                    min(take_c, carriers.family_id.nunique())
-                    + min(take_n, controls.family_id.nunique()),
-                    rows.family_id.nunique(),
-                    M,
-                )
+                rows = rows.assign(family_id=rows.sample_id.map(bp.family_of),
+                                   role=rows.sample_id.map(bp.role_of))
+                whole, guaranteed = set(), set()
+                for family_id, members in rows.groupby("family_id"):
+                    if not ({"S", "M"} <= set(members.role) and "I" in set(members.role)):
+                        continue
+                    whole.add(family_id)
+                    parents = members[members.role.isin(("S", "M"))]
+                    children = members[members.role == "I"]
+                    if (parents.alt > 0).any() or (children.alt > 0).all():
+                        guaranteed.add(family_id)
+
+                drawn = group.groupby("family_id").alt.apply(lambda s: (s > 0).any())
+                got_c, got = int(drawn.sum()), group.family_id.nunique()
                 variants_checked += 1
-                shortfalls += int(group.family_id.nunique() < possible)
-        chk("N15", "跨家庭去重全面達成", shortfalls == 0,
+                if got_c == 0:
+                    ok = got == min(1, len(whole))
+                elif len(guaranteed) < bp.carrier_family_count(FAMILIES, FRACTION):
+                    # Short of carrying families: the controls match them rather
+                    # than filling the quota, so fewer families in total.
+                    ok = got <= min(FAMILIES, len(whole)) and got >= got_c
+                else:
+                    ok = got == min(FAMILIES, len(whole))
+                shortfalls += int(not ok)
+        chk("N15", "家庭數依規則（夠就補滿，不夠就對照取相同數目）", shortfalls == 0,
             f"{shortfalls}/{variants_checked} 個變異未達成")
 
     passed = sum(1 for r in RESULTS if r[2])

@@ -426,8 +426,8 @@ def new_plan():
             # form's numbers are passed through to build_plan.py there.
             extra = []
             for field, option in (("size", "--size"),
-                                  ("samples", "--samples-per-variant"),
-                                  ("carriers", "--carriers-per-variant"),
+                                  ("families", "--families-per-variant"),
+                                  ("carrier_fraction", "--carrier-fraction"),
                                   ("min_rare", "--min-per-rare"),
                                   ("exclude", "--exclude-previous"),
                                   ("seed", "--seed")):
@@ -449,8 +449,10 @@ def new_plan():
             sys.executable, str(REPO_ROOT / "scripts" / "build_plan.py"),
             "--plan-root", str(plan_root()),
             "--size", form.get("size", str(config["PLAN_SIZE"])),
-            "--samples-per-variant", form.get("samples", str(config["SAMPLES_PER_VARIANT"])),
-            "--carriers-per-variant", form.get("carriers", str(config["CARRIERS_PER_VARIANT"])),
+            "--families-per-variant",
+            form.get("families", str(config["FAMILIES_PER_VARIANT"])),
+            "--carrier-fraction",
+            form.get("carrier_fraction", str(config["CARRIER_FAMILY_FRACTION"])),
             "--min-per-rare", form.get("min_rare", str(config["PLAN_MIN_PER_RARE"])),
             "--exclude-previous", form.get("exclude", str(config["PLAN_EXCLUDE_PREVIOUS"])),
             "--vds", form.get("vds") or config["FULL_VDS_PATH"],

@@ -74,11 +74,18 @@ def main():
     work.mkdir(parents=True)
 
     base = ["--vds", opts.vds, "--bam-dir", opts.bam_dir]
-    SIZE, M, CARRIERS, MIN_RARE = 40, 4, 3, 5
+    # Families per variant, and the share of them that should carry it. Three
+    # rows come out of each family. Rows per variant are NOT fixed: where the
+    # cohort cannot supply the carrying families asked for, the controls stop at
+    # the same number rather than filling the quota, so a variant carried by one
+    # family is drawn from two.
+    SIZE, FAMILIES, FRACTION, MIN_RARE = 40, 4, 0.7, 5
+    CARRIER_FAMILIES = bp.carrier_family_count(FAMILIES, FRACTION)
+    ROWS = FAMILIES * 3
 
     root = work / "main"
-    run(base + ["--size", str(SIZE), "--samples-per-variant", str(M),
-                "--carriers-per-variant", str(CARRIERS),
+    run(base + ["--size", str(SIZE), "--families-per-variant", str(FAMILIES),
+                "--carrier-fraction", str(FRACTION),
                 "--min-per-rare", str(MIN_RARE), "--seed", "1",
                 "--date", "2026-08-03"], root)
     plan_dir = bp.previous_plans(root)[-1]
@@ -91,11 +98,14 @@ def main():
 
         # ---------- P. plan file shape ----------
         print("--- P ---", flush=True)
-        chk("P1", "列數 = 變異數 x 每變異樣本數", len(plan) == SIZE * M,
-            f"{len(plan)} vs {SIZE * M}")
+        chk("P1", "列數 = 家庭數 x 3，且不超過上限",
+            len(plan) % 3 == 0 and len(plan) <= SIZE * ROWS
+            and len(plan) == plan.groupby(["variant_id", "family_id"]).ngroups * 3,
+            f"{len(plan)} 列，上限 {SIZE * ROWS}")
         chk("P2", "變異數 = PLAN_SIZE", plan.variant_id.nunique() == SIZE,
             f"{plan.variant_id.nunique()}")
-        chk("P3", "每變異剛好 M 列", set(plan.groupby("variant_id").size()) == {M},
+        chk("P3", "每變異的列數是 3 的倍數且不超過上限",
+            all(n % 3 == 0 and n <= ROWS for n in plan.groupby("variant_id").size()),
             f"{sorted(set(plan.groupby('variant_id').size()))}")
         chk("P4", "(variant, sample) 無重複",
             not plan.duplicated(["variant_id", "sample_id"]).any())
@@ -152,13 +162,50 @@ def main():
         controls = plan.groupby("variant_id").alt.apply(lambda s: (s == 0).sum())
         pool = {v: src.genotypes(v) for v in plan.variant_id.unique()}
 
-        def enough_carriers(v):
-            rows = pool[v][pool[v].sample_id.isin(usable)]
-            return min(CARRIERS, (rows.alt > 0).sum())
+        def whole_trios(v):
+            """Families that could be drawn at all, and of those, the ones bound
+            to show a carrier however the child falls.
 
-        bad = {v: int(n) for v, n in carriers.items() if n < enough_carriers(v)}
-        chk("R14", "每變異帶有者達標（受母體限制）", not bad, f"{list(bad)[:3]}")
-        chk("R15", "帶有者 + 對照 = M", ((carriers + controls) == M).all())
+            One child stands for its family and it is drawn at random, so a
+            family whose only carrier is one of three siblings may well come out
+            as a control. What the sampler can guarantee is the families where a
+            parent carries, or where every child does — that is the bound these
+            checks compare against."""
+            rows = pool[v][pool[v].sample_id.isin(usable)]
+            rows = rows.assign(family_id=rows.sample_id.map(bp.family_of),
+                               role=rows.sample_id.map(bp.role_of))
+            whole, guaranteed = set(), set()
+            for family_id, members in rows.groupby("family_id"):
+                roles = set(members.role)
+                if not ({"S", "M"} <= roles and "I" in roles):
+                    continue
+                whole.add(family_id)
+                parents = members[members.role.isin(("S", "M"))]
+                children = members[members.role == "I"]
+                if (parents.alt > 0).any() or (children.alt > 0).all():
+                    guaranteed.add(family_id)
+            return whole, guaranteed
+
+        trios = {v: whole_trios(v) for v in plan.variant_id.unique()}
+        drawn = (plan.assign(has=plan.alt > 0)
+                 .groupby(["variant_id", "family_id"]).has.any())
+        bad = {}
+        for variant_id, group in drawn.groupby("variant_id"):
+            whole, carrying = trios[variant_id]
+            want = min(CARRIER_FAMILIES, len(carrying),
+                       min(FAMILIES, len(whole)))
+            if int(group.sum()) < want:
+                bad[variant_id] = (int(group.sum()), want)
+        chk("R14", "每變異帶變異家庭達標（受母體限制）", not bad, f"{list(bad)[:3]}")
+        chk("R15", "每個家庭剛好三列",
+            set(plan.groupby(["variant_id", "family_id"]).size()) == {3},
+            f"{sorted(set(plan.groupby(['variant_id', 'family_id']).size()))}")
+        chk("R15b", "每列都是 S/M/I 之一，且每家一個",
+            all(sorted(g.role) == ["I", "M", "S"]
+                for _, g in plan.groupby(["variant_id", "family_id"])))
+        chk("R15c", "對照家庭至少一個（比例 < 100% 時）",
+            all(int((~g).sum()) >= 1 for _, g in drawn.groupby("variant_id")
+                if len(trios[_][1]) < len(trios[_][0])))
         chk("R17", "抽到的樣本都有 BAM", set(plan.sample_id) <= usable,
             f"缺 {sorted(set(plan.sample_id) - usable)[:3]}")
 
@@ -179,19 +226,29 @@ def main():
         # The carrier/control split constrains this: a variant carried by three
         # people from two families cannot yield three carriers from three
         # families. Compare against what each group can actually offer.
-        spread = []
+        spread, bad_rule = [], []
         for variant_id, group in plan.groupby("variant_id"):
-            rows = pool[variant_id][pool[variant_id].sample_id.isin(usable)]
-            rows = rows.assign(family_id=rows.sample_id.map(bp.family_of))
-            carriers = rows[rows.alt > 0]
-            controls = rows[rows.alt == 0]
-            take_c = min(CARRIERS, len(carriers))
-            take_n = min(M - take_c, len(controls))
-            possible = min(take_c, carriers.family_id.nunique()) + \
-                min(take_n, controls.family_id.nunique())
-            spread.append(group.family_id.nunique() >= min(possible, M))
-        chk("R18", "同變異樣本盡量跨家庭（受帶有者人數限制）", all(spread),
-            f"{sum(spread)}/{len(spread)} 個變異達成")
+            whole, carrying = trios[variant_id]
+            drawn = group.groupby("family_id").alt.apply(lambda s: (s > 0).any())
+            got_c, got_n = int(drawn.sum()), int((~drawn).sum())
+            want_c = min(CARRIER_FAMILIES, len(carrying), min(FAMILIES, len(whole)))
+            if got_c < want_c:
+                bad_rule.append((variant_id, "帶變異家庭不足", got_c, want_c))
+            elif got_c == 0:
+                # No carrier at all: one family, not a full quota of controls.
+                if got_n != min(1, len(whole)):
+                    bad_rule.append((variant_id, "無帶變異者時應只取一家", got_n, 1))
+            elif got_c < CARRIER_FAMILIES and len(carrying) < CARRIER_FAMILIES:
+                # Short of carriers: the controls must match, not fill the quota.
+                if got_n != min(got_c, len(whole) - len(carrying)):
+                    bad_rule.append((variant_id, "對照數未對齊", got_n, got_c))
+            else:
+                if got_c + got_n != min(FAMILIES, len(whole)):
+                    bad_rule.append((variant_id, "未補滿家庭數", got_c + got_n,
+                                     min(FAMILIES, len(whole))))
+            spread.append(not bad_rule or bad_rule[-1][0] != variant_id)
+        chk("R18", "家庭數依規則（夠就補滿，不夠就對照取相同數目）", not bad_rule,
+            f"{bad_rule[:3]}")
 
         # R19: carriers must not simply be the first rows.
         first_is_carrier = [g.iloc[0].alt > 0 for _, g in plan.groupby("variant_id")]
@@ -202,8 +259,8 @@ def main():
         counts = {v: (pool[v][pool[v].sample_id.isin(usable)].alt > 0).sum()
                   for v in plan.variant_id.unique()}
         extreme = [v for v, n in counts.items() if n <= 1 or n >= len(usable) - 1]
-        chk("R20", "極端變異也能湊滿 M 列",
-            all(len(plan[plan.variant_id == v]) == M for v in extreme),
+        chk("R20", "極端變異仍畫得出來",
+            all(0 < len(plan[plan.variant_id == v]) <= ROWS for v in extreme),
             f"{len(extreme)} 個極端變異")
 
         # ---------- S. subset dataset ----------
@@ -324,7 +381,8 @@ def main():
             not hasattr(src, "gt"),
             "VariantSource 只切片讀取，未建立 GenotypeMatrix")
         chk("P7", "plan.json 記錄參數",
-            meta["size"] == SIZE and meta["samples_per_variant"] == M
+            meta["size"] == SIZE and meta["families_per_variant"] == FAMILIES
+            and meta["carrier_families"] == CARRIER_FAMILIES
             and meta["start_date"] == "2026-08-03")
 
     passed = sum(1 for r in RESULTS if r[2])
