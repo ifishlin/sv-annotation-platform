@@ -80,6 +80,41 @@ def plan_row(position):
     row = PLAN.iloc[position]
     return row["variant_id"], row["sample_id"]
 
+
+# What GATK GatherSVEvidence counted for this sample at this variant, and what
+# duphold measured there. Variant-level facts come from the dataset's features;
+# these three are per (variant, sample) and so live in the plan row.
+# Each entry carries how to render it: counts are counts, and a fold change of
+# 0.52 means something a "0.52000000001" would only obscure. numpy's integers do
+# not answer to Jinja's `integer` test, so the choice is made here rather than in
+# the template, where every count came out as "1.00".
+EVIDENCE_FIELDS = [
+    ("sr", "Split reads", "Reads clipped at a breakpoint (GatherSVEvidence)",
+     lambda v: f"{int(v)}"),
+    ("pe", "Discordant pairs",
+     "Read pairs spanning the breakpoints (GatherSVEvidence)",
+     lambda v: f"{int(v)}"),
+    ("dhfc", "Depth fold change",
+     "Read depth over the variant against its flanks (duphold)",
+     lambda v: f"{float(v):.2f}"),
+]
+
+
+def row_evidence(position):
+    """The numeric evidence for one plan row, in display order.
+
+    Returned as a list rather than a dict so the template does not decide the
+    order, and with the value left as None where the column is absent: an older
+    plan drawn before a column existed must still render.
+    """
+    row = PLAN.iloc[position]
+    out = []
+    for column, label, note, render in EVIDENCE_FIELDS:
+        value = row[column] if column in PLAN.columns else None
+        shown = None if value is None or pd.isna(value) else render(value)
+        out.append({"label": label, "note": note, "value": shown})
+    return out
+
 def split_composite_id(composite_id):
     variant_id, sample_id = composite_id.split("__")
     return variant_id, sample_id
@@ -203,6 +238,11 @@ def validate(variant_num):  # noqa: PLR0915
         variant_id=variant_id,
         sample_id=sample_id,
         features=features_dict,
+        evidence=row_evidence(variant_num),
+        # The caller recorded one base: duphold and the evidence counts were
+        # measured over that interval, not over the event, so the numbers beside
+        # the picture describe a span that is not the one being drawn.
+        evidence_is_narrow=int(features_dict["end"]) - int(features_dict["start"]) <= 1,
         composite_id=composite_id,
         mate=mate_locus(features_dict),
         # Usually one panel; two for a breakend, and two for a variant too long

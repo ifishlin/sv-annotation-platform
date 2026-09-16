@@ -63,6 +63,39 @@
         </div>
       </div>
 
+      {% if evidence %}
+        <div class="card shadow-sm mt-3">
+          <div class="card-header bg-white fw-semibold py-2">
+            Evidence <span class="text-body-secondary fw-normal small">— this sample</span>
+          </div>
+          <div class="card-body p-0">
+            <table class="table table-sm mb-0 info-table">
+              <tbody>
+                {% for item in evidence %}
+                  <tr>
+                    <th title="{{ item.note }}">{{ item.label }}</th>
+                    <td>
+                      {% if item.value is none %}
+                        <span class="text-body-secondary">—</span>
+                      {% else %}{{ item.value }}{% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {% if evidence_is_narrow %}
+          <div class="alert alert-warning mt-3 mb-0 py-2 small" role="alert">
+            The caller recorded a single base here, so these three numbers were
+            measured over that one base rather than over the event the plots
+            show. Read them as unreliable for this row, and judge from the
+            pictures.
+          </div>
+        {% endif %}
+      {% endif %}
+
       {% if features.end - features.start > 100000 %}
         <div class="alert alert-warning mt-3 mb-0 py-2 small" role="alert">
           <strong>{{ "{:,}".format(features.end - features.start) }} bp {{ features.svtype }}</strong><br>
