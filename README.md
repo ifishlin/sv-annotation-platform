@@ -183,3 +183,7 @@ with it. Real alignments do not have that problem.
 Built against a research cohort whose data is not public. The platform is
 general: point `SV_VDS` and `SV_BAM_DIR` at your own callset and the same code
 runs.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
